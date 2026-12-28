@@ -256,23 +256,121 @@ class EventManager {
 
         if (!app.dom.settingsModal) return;
 
-        // Settings navigation / tab switching
+        // Settings navigation / category & sub-section switching
         const navButtons = app.dom.settingsModal.querySelectorAll('.settings-nav-btn');
+        const subnavGroups = app.dom.settingsModal.querySelectorAll('.settings-subnav');
+        const subnavButtons = app.dom.settingsModal.querySelectorAll('.settings-subnav-btn');
         const panes = app.dom.settingsModal.querySelectorAll('.settings-pane');
-        navButtons.forEach(btn => {
+        const settingsContent = app.dom.settingsModal.querySelector('.settings-content');
+        let highlightTimer = null;
+        let scrollSpyLockUntil = 0;
+
+        const setActiveSubnavButton = (targetSubnavBtn) => {
+            if (!targetSubnavBtn) return;
+            const group = targetSubnavBtn.closest('.settings-subnav');
+            if (!group) return;
+            group.querySelectorAll('.settings-subnav-btn').forEach((subBtn) => {
+                const isActive = subBtn === targetSubnavBtn;
+                subBtn.classList.toggle('active', isActive);
+                if (isActive) {
+                    subBtn.setAttribute('aria-current', 'true');
+                } else {
+                    subBtn.removeAttribute('aria-current');
+                }
+            });
+        };
+
+        const activateCategory = (targetId) => {
+            navButtons.forEach((b) => {
+                const isActive = b.dataset.target === targetId;
+                b.classList.toggle('active', isActive);
+                b.setAttribute('aria-expanded', String(isActive));
+                if (isActive) {
+                    b.setAttribute('aria-current', 'page');
+                } else {
+                    b.removeAttribute('aria-current');
+                }
+            });
+            subnavGroups.forEach((group) => {
+                group.hidden = group.dataset.parentPane !== targetId;
+            });
+            panes.forEach((pane) => {
+                pane.hidden = pane.id !== targetId;
+            });
+        };
+
+        navButtons.forEach((btn) => {
             btn.addEventListener('click', () => {
                 const targetId = btn.dataset.target;
-                navButtons.forEach(b => {
-                    const isActive = b === btn;
-                    b.classList.toggle('active', isActive);
-                    b.setAttribute('aria-selected', String(isActive));
-                });
-                panes.forEach(pane => {
-                    const isTarget = pane.id === targetId;
-                    pane.hidden = !isTarget;
-                });
+                activateCategory(targetId);
+                app.hideSettingsTooltip();
+                if (settingsContent) {
+                    settingsContent.scrollTop = 0;
+                }
+                const activeGroup = app.dom.settingsModal.querySelector(`.settings-subnav[data-parent-pane="${targetId}"]`);
+                setActiveSubnavButton(activeGroup?.querySelector('.settings-subnav-btn'));
             });
         });
+
+        subnavButtons.forEach((subBtn) => {
+            subBtn.addEventListener('click', () => {
+                const sectionId = subBtn.dataset.scrollTarget;
+                const parentPaneId = subBtn.closest('.settings-subnav')?.dataset.parentPane;
+                if (parentPaneId) {
+                    activateCategory(parentPaneId);
+                }
+                setActiveSubnavButton(subBtn);
+                app.hideSettingsTooltip();
+
+                const targetSection = sectionId ? document.getElementById(sectionId) : null;
+                if (!targetSection) return;
+
+                scrollSpyLockUntil = Date.now() + 650;
+                if (settingsContent) {
+                    const containerTop = settingsContent.getBoundingClientRect().top;
+                    const sectionTop = targetSection.getBoundingClientRect().top;
+                    const targetScrollTop = Math.max(0, settingsContent.scrollTop + (sectionTop - containerTop) - 4);
+                    settingsContent.scrollTo({ top: targetScrollTop, behavior: 'smooth' });
+                }
+
+                app.dom.settingsModal.querySelectorAll('.settings-section.is-highlighted').forEach((sec) => {
+                    sec.classList.remove('is-highlighted');
+                });
+                targetSection.classList.add('is-highlighted');
+                clearTimeout(highlightTimer);
+                highlightTimer = setTimeout(() => {
+                    targetSection.classList.remove('is-highlighted');
+                }, 1100);
+            });
+        });
+
+        if (settingsContent) {
+            settingsContent.addEventListener('scroll', () => {
+                if (Date.now() < scrollSpyLockUntil) return;
+                const activePane = app.dom.settingsModal.querySelector('.settings-pane:not([hidden])');
+                if (!activePane) return;
+                const activeGroup = app.dom.settingsModal.querySelector(`.settings-subnav[data-parent-pane="${activePane.id}"]`);
+                if (!activeGroup) return;
+
+                const sections = Array.from(activePane.querySelectorAll('.settings-section[id]'));
+                if (!sections.length) return;
+
+                const atBottom = settingsContent.scrollTop + settingsContent.clientHeight >= settingsContent.scrollHeight - 6;
+                let currentSection = atBottom ? sections[sections.length - 1] : sections[0];
+                if (!atBottom) {
+                    const containerTop = settingsContent.getBoundingClientRect().top;
+                    for (const section of sections) {
+                        if (section.getBoundingClientRect().top - containerTop <= 36) {
+                            currentSection = section;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                const matchingBtn = activeGroup.querySelector(`.settings-subnav-btn[data-scroll-target="${currentSection.id}"]`);
+                setActiveSubnavButton(matchingBtn);
+            }, { passive: true });
+        }
 
         // Close on backdrop click / dismiss tooltip on outside click
         app.dom.settingsModal.addEventListener('click', (e) => {
