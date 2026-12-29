@@ -38,6 +38,14 @@ class PreviewRenderer {
         const content = this.app.generatePreviewContent();
 
         if (target === 'modal') {
+            if (this.app.state.previewSource === 'github') {
+                this.app.state.previewSource = 'workspace';
+                this.app.githubPreviewManager?.clearProxyLoadTimer();
+                this.app.githubPreviewManager?.showFrameLoading(false);
+                this.app.githubPreviewManager?.hideGitHubBar();
+                this.app.updatePreviewModalTitle('Preview');
+                this.app.replacePreviewIframe({ sandbox: 'allow-scripts allow-same-origin' });
+            }
             this.app.consoleBridge.clear();
             this.safeWritePreviewFrame(content);
             this.app.toggleModal(true);

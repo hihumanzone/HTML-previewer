@@ -1,0 +1,21 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/gh/:owner/:repo/:refToken/:path*",
+      "destination": "/api/github-proxy?__gh_owner=:owner&__gh_repo=:repo&__gh_ref=:refToken&__gh_path=:path*"
+    },
+    {
+      "source": "/gh/:owner/:repo/:refToken",
+      "destination": "/api/github-proxy?__gh_owner=:owner&__gh_repo=:repo&__gh_ref=:refToken&__gh_path=index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" }
+      ]
+    }
+  ]
+}

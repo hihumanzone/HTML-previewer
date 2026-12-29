@@ -15,8 +15,26 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/theme/nord.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/theme/eclipse.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/theme/idea.min.css">
+    <script>
+        (function () {
+            try {
+                if (/(?:^|[?&])github_url=/i.test(window.location.search) && !/(?:^|[?&])fullpage=(?:0|false)(?:&|$)/i.test(window.location.search)) {
+                    document.documentElement.classList.add('github-autoload-pending');
+                }
+            } catch (_e) {}
+        })();
+    </script>
 </head>
 <body>
+
+    <div id="github-autoload-overlay" class="github-autoload-overlay" role="status" aria-live="polite" hidden>
+        <div class="github-autoload-card">
+            <div class="github-spinner github-autoload-spinner" aria-hidden="true"></div>
+            <p id="github-autoload-status" class="github-autoload-status">Loading GitHub preview...</p>
+            <p id="github-autoload-url" class="github-autoload-url"></p>
+            <button type="button" id="github-autoload-cancel-btn" class="github-autoload-cancel-btn">Open Editor</button>
+        </div>
+    </div>
 
     <div class="container">
         <header class="app-header" role="banner">
@@ -36,6 +54,10 @@
                 <button id="preview-tab-btn" class="preview-btn preview-btn--tab" aria-label="Open preview in new tab">
                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 1.5H14.5V5"/><path d="M7 9l7.5-7.5"/><rect x="1.5" y="4.5" width="10" height="10" rx="1.5"/></svg>
                     <span>Open in New Tab</span>
+                </button>
+                <button id="github-preview-btn" class="preview-btn preview-btn--github" aria-label="Preview HTML from GitHub">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+                    <span>GitHub Preview</span>
                 </button>
             </div>
             
@@ -118,11 +140,33 @@
                     <button id="refresh-preview-btn" class="toggle-console-btn" aria-label="Refresh preview content"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3v4H9"/><path d="M3 13v-4h4"/><path d="M4.1 6.1A5 5 0 0 1 13 7"/><path d="M11.9 9.9A5 5 0 0 1 3 9"/></svg> Refresh</button>
                     <button id="toggle-console-btn" class="toggle-console-btn" aria-label="Toggle console visibility"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2.5" width="10" height="12" rx="1"/><path d="M5.5 2.5V2a.5.5 0 0 1 .5-.5h4a.5.5 0 0 1 .5.5v.5"/><line x1="5.5" y1="7" x2="10.5" y2="7"/><line x1="5.5" y1="9.5" x2="10.5" y2="9.5"/><line x1="5.5" y1="12" x2="8.5" y2="12"/></svg> Console</button>
                     <button id="dock-preview-btn" class="toggle-console-btn" aria-label="Dock preview panel"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2" width="13" height="12" rx="1"/><line x1="10" y1="2" x2="10" y2="14"/></svg> Dock</button>
+                    <button id="fullpage-preview-btn" class="toggle-console-btn" aria-label="Enter full-page preview" aria-pressed="false" title="Full Page Preview"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6V2h4"/><path d="M14 6V2h-4"/><path d="M2 10v4h4"/><path d="M14 10v4h-4"/></svg> Full Page</button>
                     <button class="close-btn" aria-label="Close preview modal">&times;</button>
+                </div>
+            </div>
+            <div id="github-preview-bar" class="github-preview-bar" hidden>
+                <div class="github-bar-meta">
+                    <span id="github-bar-repo" class="github-bar-repo"></span>
+                    <span id="github-bar-branch" class="github-bar-branch"></span>
+                    <span id="github-bar-path" class="github-bar-path"></span>
+                    <span id="github-bar-mode" class="github-bar-mode">Proxy</span>
+                </div>
+                <div class="github-bar-actions">
+                    <button type="button" id="github-bar-share-btn" class="github-bar-btn" title="Copy shareable full-page preview link">Copy Link</button>
+                    <button type="button" id="github-change-url-btn" class="github-bar-btn" title="Open another GitHub URL">Change URL</button>
+                    <a id="github-bar-open-link" class="github-bar-btn" href="https://github.com" target="_blank" rel="noopener noreferrer" title="View source on GitHub">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5h4v4"/><path d="M6.5 9.5l7-7"/><path d="M13 9v3.5a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1H7"/></svg>
+                        <span>GitHub</span>
+                    </a>
+                    <button type="button" id="github-back-workspace-btn" class="github-bar-btn" title="Return to local workspace preview">Workspace</button>
                 </div>
             </div>
             <div class="modal-body">
                 <iframe id="preview-frame" sandbox="allow-scripts allow-same-origin" title="Code Preview"></iframe>
+                <div id="preview-loading-overlay" class="preview-loading-overlay" role="status" aria-live="polite" hidden>
+                    <div class="github-spinner" aria-hidden="true"></div>
+                    <span id="preview-loading-text">Loading GitHub page...</span>
+                </div>
                 <div id="console-resize-divider" class="console-resize-divider hidden" aria-hidden="true"></div>
                 <div id="modal-console-panel" class="modal-console-panel hidden" aria-hidden="true">
                     <div class="console-header">
@@ -133,6 +177,10 @@
                 </div>
             </div>
         </div>
+        <button id="exit-fullpage-btn" class="exit-fullpage-btn" type="button" aria-label="Exit full-page preview" title="Exit Full Page (Esc)" hidden>
+            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v4H2"/><path d="M10 2v4h4"/><path d="M6 14v-4H2"/><path d="M10 14v-4h4"/></svg>
+            <span>Exit</span>
+        </button>
     </div>
 
     <div id="preview-dock-divider" class="preview-dock-divider" aria-hidden="true" hidden></div>
@@ -424,6 +472,73 @@
         </div>
     </div>
 
+    <!-- GitHub Preview Modal -->
+    <div id="github-preview-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="github-modal-title" aria-hidden="true" hidden>
+        <div class="modal-content github-modal-content">
+            <div class="modal-header">
+                <h2 id="github-modal-title">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+                    <span>Preview from GitHub</span>
+                </h2>
+                <button id="github-modal-close-btn" class="close-btn" type="button" aria-label="Close GitHub preview dialog">&times;</button>
+            </div>
+            <div class="modal-body github-modal-body">
+                <p class="github-modal-desc">Paste a GitHub link to an HTML file. Linked CSS, JavaScript, images, and fonts from the same repository are resolved and served automatically with proper MIME types.</p>
+
+                <form id="github-url-form" class="github-url-form" novalidate>
+                    <label for="github-url-input" class="github-url-label">GitHub HTML URL</label>
+                    <div class="github-url-input-row">
+                        <input
+                            type="url"
+                            id="github-url-input"
+                            class="github-url-input"
+                            placeholder="https://github.com/owner/repo/blob/main/index.html"
+                            autocomplete="off"
+                            spellcheck="false"
+                            aria-describedby="github-supported-formats"
+                        >
+                        <button type="button" id="github-url-clear-btn" class="github-url-clear-btn" aria-label="Clear URL" hidden>&times;</button>
+                    </div>
+                    <div id="github-supported-formats" class="github-supported-formats">
+                        <span>Supports:</span>
+                        <code>github.com/…/blob/…</code>
+                        <code>raw.githubusercontent.com/…</code>
+                        <code>branches with /</code>
+                    </div>
+
+                    <div class="github-form-actions">
+                        <button type="submit" id="github-load-btn" class="github-submit-btn">Preview Page</button>
+                        <button type="button" id="github-load-fullpage-btn" class="github-secondary-btn">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6V2h4"/><path d="M14 6V2h-4"/><path d="M2 10v4h4"/><path d="M14 10v4h-4"/></svg>
+                            <span>Open Full Page</span>
+                        </button>
+                    </div>
+                </form>
+
+                <div id="github-status-box" class="github-status-box" role="status" aria-live="polite" hidden>
+                    <div class="github-spinner" aria-hidden="true"></div>
+                    <span id="github-status-text">Resolving repository and branch...</span>
+                </div>
+
+                <div id="github-error-box" class="github-error-box" role="alert" hidden>
+                    <div class="github-error-header">
+                        <span id="github-error-title" class="github-error-title">Preview failed</span>
+                        <span id="github-error-code" class="github-error-code">ERROR</span>
+                    </div>
+                    <p id="github-error-message" class="github-error-message"></p>
+                </div>
+
+                <section id="github-recent-section" class="github-recent-section" aria-label="Recent GitHub previews" hidden>
+                    <div class="github-recent-header">
+                        <span>Recent</span>
+                        <button type="button" id="github-recent-clear-btn" class="github-recent-clear-btn">Clear</button>
+                    </div>
+                    <ul id="github-recent-list" class="github-recent-list"></ul>
+                </section>
+            </div>
+        </div>
+    </div>
+
     <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/codemirror.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/mode/xml/xml.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/mode/javascript/javascript.min.js"></script>
@@ -437,6 +552,7 @@
     <script src="https://cdn.jsdelivr.net/npm/pako/dist/pako.min.js"></script>
     
     <script src="js/utils/Globals.js"></script>
+    <script src="js/utils/GitHubUrlUtils.js"></script>
     <script src="js/preview/PreviewRenderer.js"></script>
     <script src="js/core/StorageHandler.js"></script>
     <script src="js/core/EventManager.js"></script>
@@ -447,6 +563,7 @@
     <script src="js/ui/NotificationSystem.js"></script>
     <script src="js/ui/ConsoleBridge.js"></script>
     <script src="js/preview/AssetReplacers.js"></script>
+    <script src="js/github/GitHubPreviewManager.js"></script>
     <script src="js/core/CodePreviewer.js"></script>
     <script src="js/main.js"></script>
 </body>

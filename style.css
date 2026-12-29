@@ -3697,3 +3697,758 @@ body.compact-editor-layout .app-header {
     padding: var(--space-md);
     gap: var(--space-md);
 }
+
+
+/* ==========================================================================
+   GITHUB PREVIEW — Header Trigger & Launcher Modal
+   ========================================================================== */
+
+.preview-btn--github {
+    background: hsl(var(--h-bg) var(--s-bg) 14%);
+    border-color: var(--border-color);
+    color: var(--text-main);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .preview-btn--github:hover {
+        background: var(--bg-surface-elevated);
+        border-color: hsl(var(--secondary-accent-hsl) / 0.55);
+        color: var(--text-heading);
+    }
+}
+
+#github-preview-modal {
+    z-index: 2150;
+}
+
+#github-preview-modal[hidden] {
+    display: none;
+}
+
+.github-modal-content {
+    width: min(600px, 100%);
+    height: auto;
+    max-height: min(86vh, 680px);
+}
+
+.github-modal-body {
+    padding: var(--space-lg);
+    gap: var(--space-lg);
+    overflow-y: auto;
+    background: var(--bg-surface);
+}
+
+.github-modal-desc {
+    font-size: var(--text-sm);
+    color: var(--text-muted);
+    line-height: 1.55;
+}
+
+.github-url-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+}
+
+.github-url-label {
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--text-main);
+    letter-spacing: 0.01em;
+}
+
+.github-url-input-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.github-url-input {
+    width: 100%;
+    padding: 11px 38px 11px 13px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-color);
+    background: var(--bg-app);
+    color: var(--text-main);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    line-height: 1.4;
+    transition: border-color var(--transition-fast) ease, box-shadow var(--transition-fast) ease;
+}
+
+.github-url-input::placeholder {
+    color: var(--placeholder-color);
+}
+
+.github-url-input:focus {
+    outline: none;
+    border-color: hsl(var(--primary-accent-hsl));
+    box-shadow: 0 0 0 3px hsl(var(--primary-accent-hsl) / 0.18);
+}
+
+.github-url-input:disabled {
+    opacity: 0.65;
+    cursor: wait;
+}
+
+.github-url-clear-btn {
+    position: absolute;
+    right: 8px;
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.github-url-clear-btn[hidden] {
+    display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .github-url-clear-btn:hover {
+        background: var(--bg-surface-elevated);
+        color: var(--text-main);
+    }
+}
+
+.github-supported-formats {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--text-2xs);
+    color: var(--text-subtle);
+}
+
+.github-supported-formats code {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    padding: 2px 6px;
+    border-radius: var(--radius-xs);
+    background: var(--bg-app);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-muted);
+}
+
+.github-form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm);
+    margin-top: var(--space-2xs);
+}
+
+.github-submit-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-xs);
+    padding: 9px 16px;
+    border-radius: var(--radius-md);
+    border: 1px solid hsl(var(--primary-accent-hsl));
+    background: hsl(var(--primary-accent-hsl));
+    color: #fff;
+    font-family: inherit;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--transition-fast) ease, opacity var(--transition-fast) ease, transform var(--transition-fast) ease;
+}
+
+.github-submit-btn:disabled {
+    opacity: 0.55;
+    cursor: wait;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .github-submit-btn:hover:not(:disabled) {
+        background: hsl(250 88% 72%);
+    }
+}
+
+.github-secondary-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-xs);
+    padding: 9px 14px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-color);
+    background: var(--button-surface);
+    color: var(--text-main);
+    font-family: inherit;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--transition-fast) ease, border-color var(--transition-fast) ease, opacity var(--transition-fast) ease;
+}
+
+.github-secondary-btn:disabled {
+    opacity: 0.55;
+    cursor: wait;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .github-secondary-btn:hover:not(:disabled) {
+        background: var(--button-surface-hover);
+        border-color: hsl(var(--primary-accent-hsl) / 0.5);
+    }
+}
+
+/* Loading & Error Boxes */
+.github-status-box {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    background: hsl(var(--secondary-accent-hsl) / 0.08);
+    border: 1px solid hsl(var(--secondary-accent-hsl) / 0.25);
+    color: var(--text-main);
+    font-size: var(--text-xs);
+}
+
+.github-status-box[hidden] {
+    display: none;
+}
+
+.github-spinner {
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    border: 2px solid hsl(var(--h-bg) 25% 40% / 0.45);
+    border-top-color: hsl(var(--secondary-accent-hsl));
+    animation: github-spin 0.75s linear infinite;
+    flex-shrink: 0;
+}
+
+@keyframes github-spin {
+    to { transform: rotate(360deg); }
+}
+
+.github-error-box {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    background: hsl(var(--error-accent-hsl) / 0.1);
+    border: 1px solid hsl(var(--error-accent-hsl) / 0.35);
+}
+
+.github-error-box[hidden] {
+    display: none;
+}
+
+.github-error-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-sm);
+}
+
+.github-error-title {
+    font-size: var(--text-xs);
+    font-weight: 700;
+    color: hsl(350 90% 76%);
+}
+
+.github-error-code {
+    font-family: var(--font-mono);
+    font-size: 0.65rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 2px 6px;
+    border-radius: var(--radius-pill);
+    background: hsl(var(--error-accent-hsl) / 0.16);
+    color: hsl(350 90% 80%);
+}
+
+.github-error-message {
+    font-size: var(--text-xs);
+    color: var(--text-main);
+    line-height: 1.45;
+}
+
+/* Recent GitHub URLs */
+.github-recent-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    border-top: 1px solid var(--border-subtle);
+    padding-top: var(--space-md);
+}
+
+.github-recent-section[hidden] {
+    display: none;
+}
+
+.github-recent-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--text-2xs);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+}
+
+.github-recent-clear-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-subtle);
+    font-family: inherit;
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: var(--radius-xs);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .github-recent-clear-btn:hover {
+        color: var(--text-main);
+        background: var(--bg-surface-elevated);
+    }
+}
+
+.github-recent-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.github-recent-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-sm);
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-app);
+    color: var(--text-main);
+    font-family: inherit;
+    font-size: var(--text-xs);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color var(--transition-fast) ease, background var(--transition-fast) ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .github-recent-item:hover {
+        border-color: hsl(var(--primary-accent-hsl) / 0.45);
+        background: var(--bg-surface-elevated);
+    }
+}
+
+.github-recent-repo {
+    font-weight: 600;
+    color: var(--text-heading);
+    flex-shrink: 0;
+}
+
+.github-recent-path {
+    font-family: var(--font-mono);
+    font-size: var(--text-2xs);
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+
+/* ==========================================================================
+   PREVIEW MODAL — GitHub Source Bar & Frame Loading Overlay
+   ========================================================================== */
+
+.github-preview-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-sm);
+    padding: 6px var(--space-lg);
+    background: hsl(var(--h-bg) var(--s-bg) 12%);
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: var(--text-2xs);
+    min-height: 36px;
+    flex-shrink: 0;
+}
+
+.github-preview-bar[hidden] {
+    display: none;
+}
+
+.github-bar-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+}
+
+.github-bar-repo {
+    font-weight: 700;
+    color: var(--text-heading);
+    white-space: nowrap;
+}
+
+.github-bar-branch {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 7px;
+    border-radius: var(--radius-pill);
+    background: hsl(var(--h-bg) var(--s-bg) 19%);
+    border: 1px solid var(--border-color);
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    color: var(--text-main);
+    max-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.github-bar-path {
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.github-bar-mode {
+    padding: 1px 7px;
+    border-radius: var(--radius-pill);
+    background: hsl(var(--success-accent-hsl) / 0.14);
+    border: 1px solid hsl(var(--success-accent-hsl) / 0.3);
+    color: hsl(142 70% 62%);
+    font-size: 0.64rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    flex-shrink: 0;
+}
+
+.github-bar-mode.is-client {
+    background: hsl(var(--warn-accent-hsl) / 0.14);
+    border-color: hsl(var(--warn-accent-hsl) / 0.35);
+    color: hsl(38 92% 70%);
+}
+
+.github-bar-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.github-bar-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: var(--radius-xs);
+    border: 1px solid var(--border-color);
+    background: var(--bg-surface);
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: 0.7rem;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: color var(--transition-fast) ease, background var(--transition-fast) ease, border-color var(--transition-fast) ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .github-bar-btn:hover {
+        color: var(--text-main);
+        background: var(--bg-surface-elevated);
+        border-color: hsl(var(--primary-accent-hsl) / 0.45);
+    }
+}
+
+.preview-loading-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-sm);
+    background: hsla(var(--h-bg), var(--s-bg), 8%, 0.88);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    color: var(--text-main);
+    font-size: var(--text-xs);
+    font-weight: 500;
+    z-index: 20;
+}
+
+.preview-loading-overlay[hidden] {
+    display: none;
+}
+
+.preview-loading-overlay .github-spinner {
+    width: 24px;
+    height: 24px;
+    border-width: 2.5px;
+}
+
+
+/* ==========================================================================
+   FULL-PAGE PREVIEW MODE (100vw x 100vh, distraction-free)
+   ========================================================================== */
+
+body.preview-fullpage {
+    overflow: hidden !important;
+}
+
+body.preview-fullpage .container,
+body.preview-fullpage .preview-dock-divider,
+body.preview-fullpage .notification-container {
+    visibility: hidden !important;
+    pointer-events: none !important;
+}
+
+body.preview-fullpage #preview-modal,
+body.preview-fullpage #preview-modal.is-docked {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    padding: 0;
+    margin: 0;
+    background: #fff;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    z-index: 3000;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+}
+
+body.preview-fullpage #preview-modal .modal-content,
+body.preview-fullpage #preview-modal.is-docked .modal-content {
+    width: 100vw;
+    height: 100vh;
+    max-width: none;
+    max-height: none;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+body.preview-fullpage #preview-modal .modal-header,
+body.preview-fullpage #preview-modal .github-preview-bar,
+body.preview-fullpage #preview-modal .modal-console-panel,
+body.preview-fullpage #preview-modal .console-resize-divider {
+    display: none !important;
+}
+
+body.preview-fullpage #preview-modal .modal-body {
+    width: 100vw;
+    height: 100vh;
+    flex: 1 1 100%;
+}
+
+body.preview-fullpage #preview-frame {
+    width: 100vw;
+    height: 100vh;
+    display: block;
+    border: none;
+}
+
+.exit-fullpage-btn {
+    position: fixed;
+    bottom: 14px;
+    left: 14px;
+    z-index: 3100;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 11px;
+    border-radius: var(--radius-pill);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: rgba(16, 16, 22, 0.72);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: rgba(244, 245, 252, 0.92);
+    font-family: var(--font-sans);
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    line-height: 1;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+    opacity: 0.62;
+    transition: opacity var(--transition-fast) ease, background var(--transition-fast) ease, transform var(--transition-fast) ease;
+}
+
+.exit-fullpage-btn[hidden] {
+    display: none !important;
+}
+
+.exit-fullpage-btn:focus-visible {
+    opacity: 1;
+    outline: 2px solid hsl(var(--primary-accent-hsl));
+    outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .exit-fullpage-btn:hover {
+        opacity: 1;
+        background: rgba(16, 16, 22, 0.92);
+        transform: translateY(-1px);
+    }
+}
+
+@media (max-width: 768px) {
+    .github-preview-bar {
+        flex-wrap: wrap;
+        padding: 6px var(--space-sm);
+    }
+
+    .github-bar-path {
+        max-width: 48vw;
+    }
+
+    .github-form-actions {
+        flex-direction: column;
+    }
+
+    .github-submit-btn,
+    .github-secondary-btn {
+        width: 100%;
+    }
+
+    .github-modal-content {
+        width: 100%;
+        max-height: 92vh;
+        border-radius: var(--radius-lg);
+    }
+
+    .github-recent-item {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+    }
+}
+
+
+/* ==========================================================================
+   GITHUB AUTO-LOAD SPLASH (?github_url=... zero-flash full-page entry)
+   ========================================================================== */
+
+html.github-autoload-pending body {
+    background-color: var(--bg-app);
+    overflow: hidden;
+}
+
+html.github-autoload-pending .container {
+    visibility: hidden;
+    pointer-events: none;
+}
+
+html.github-autoload-pending #github-autoload-overlay {
+    display: flex;
+}
+
+.github-autoload-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 2900;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-lg);
+    background: var(--bg-app);
+}
+
+.github-autoload-overlay[hidden] {
+    display: none;
+}
+
+html.github-autoload-pending .github-autoload-overlay[hidden] {
+    display: flex;
+}
+
+.github-autoload-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: var(--space-sm);
+    max-width: 460px;
+    width: 100%;
+    padding: var(--space-xl);
+    border-radius: var(--radius-lg);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-lg);
+}
+
+.github-autoload-spinner {
+    width: 26px;
+    height: 26px;
+    border-width: 2.5px;
+    margin-bottom: var(--space-2xs);
+}
+
+.github-autoload-status {
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: var(--text-heading);
+}
+
+.github-autoload-url {
+    font-family: var(--font-mono);
+    font-size: var(--text-2xs);
+    color: var(--text-muted);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.github-autoload-url:empty {
+    display: none;
+}
+
+.github-autoload-cancel-btn {
+    margin-top: var(--space-xs);
+    padding: 6px 14px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-color);
+    background: var(--button-surface);
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    cursor: pointer;
+    transition: color var(--transition-fast) ease, background var(--transition-fast) ease, border-color var(--transition-fast) ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .github-autoload-cancel-btn:hover {
+        color: var(--text-main);
+        background: var(--button-surface-hover);
+        border-color: hsl(var(--primary-accent-hsl) / 0.45);
+    }
+}
+
+

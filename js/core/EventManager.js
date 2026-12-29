@@ -33,6 +33,8 @@ class EventManager {
         this.app.dom.tabBtn.addEventListener('click', () => this.app.renderPreview('tab'));
         this.app.dom.closeModalBtn.addEventListener('click', () => this.app.toggleModal(false));
         this.app.dom.refreshPreviewBtn?.addEventListener('click', () => this.app.refreshModalPreview());
+        this.app.dom.fullpagePreviewBtn?.addEventListener('click', () => this.app.togglePreviewFullPage());
+        this.app.dom.exitFullpageBtn?.addEventListener('click', () => this.app.togglePreviewFullPage(false));
     }
 
     // ─── Console ──────────────────────────────────────────────────────────────
@@ -121,6 +123,14 @@ class EventManager {
             }
 
             if (e.key === 'Escape') {
+                if (app.githubPreviewManager?.isModalOpen()) {
+                    app.githubPreviewManager.closeModal();
+                    return;
+                }
+                if (app.state.isPreviewFullPage) {
+                    app.togglePreviewFullPage(false);
+                    return;
+                }
                 if (app.dom.modalOverlay.getAttribute('aria-hidden') === 'false') {
                     app.toggleModal(false);
                 }

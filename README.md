@@ -7,10 +7,12 @@ A streamlined, local-first frontend playground to build, organize, and preview f
 ## Features
 
 - **Multi-file Workspace:** Create, edit, and organize HTML, CSS, JavaScript, and media files with folder support.
+- **Direct GitHub HTML Preview:** Paste any `github.com/.../blob/...` or `raw.githubusercontent.com/...` HTML link (including nested paths and branches containing `/`) to preview it with automatic same-repo asset resolution (CSS, JS/ESM, images, SVGs, fonts, media) and proper MIME types.
+- **Full-Page Preview Mode:** Expand the preview modal (or open a GitHub preview directly) to a distraction-free `100vw × 100vh` viewport with only a minimal bottom-left Exit button (`Esc` also exits).
 - **Live Preview:** Real-time sandboxed preview with a dockable layout, external tab support, and a built-in console.
 - **Import & Export:** Easily import existing project files/folders or ZIP archives, and export your entire workspace as a ZIP.
 - **Advanced Editor:** Powered by CodeMirror with syntax highlighting (Dracula theme by default), auto-formatting, search, and customizable settings.
-- **Local-First:** Runs 100% client-side. No backend, database, or build steps required.
+- **Local-First with Optional Vercel Proxy:** Runs client-side with zero build steps, and includes Vercel serverless functions for full GitHub asset proxying.
 
 ## Screenshots
 
@@ -39,9 +41,20 @@ cd HTML-previewer
 # Open index.html in your browser
 ```
 
+### GitHub Preview on Vercel
+
+Deploying this repository to Vercel automatically enables:
+- `/api/github-resolve` — Validates GitHub URLs, disambiguates branch names containing `/` (via cached `git/matching-refs`), checks file type/size, and returns structured errors for invalid links, private repos, or rate limits.
+- `/gh/<owner>/<repo>/<refToken>/<path*>` (rewritten to `/api/github-proxy` via `vercel.json`) — Proxies repository HTML, CSS, JS/ES modules, images, fonts, and media from `raw.githubusercontent.com` with accurate MIME types, CORS headers, `Range` streaming, CDN caching, and root-relative URL rewriting inside an isolated sandboxed iframe (without `allow-same-origin`).
+- **Shareable Direct Links:** Visit `/?github_url=<github-file-url>` (raw or URL-encoded) to immediately load a GitHub HTML page in full-page preview mode with the minimal bottom-left Exit button (`&fullpage=0` opts out of full-page mode; `?github=` is also accepted as an alias).
+- Optional: set `GITHUB_TOKEN` as a Vercel environment variable to raise GitHub API rate limits (or allow access to repositories readable by that token).
+
+When hosted on a static-only server without Vercel API routes, GitHub Preview automatically falls back to direct client-side fetching from `raw.githubusercontent.com`.
+
 ## Tech Stack
 
 - Vanilla HTML, CSS, and JavaScript
+- Vercel Serverless Functions (Node.js, zero dependencies) for GitHub asset proxying
 - [CodeMirror](https://codemirror.net/) (Code Editor)
 - [JSZip](https://stuk.github.io/jszip/) (ZIP File handling)
 - [js-beautify](https://github.com/beautify-web/js-beautify) (Code formatting)

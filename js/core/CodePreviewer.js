@@ -41,6 +41,8 @@ class CodePreviewer {
             previewRefreshTimer: null,
             previewRefreshDelay: 1000,
             isPreviewDocked: false,
+            isPreviewFullPage: false,
+            previewSource: 'workspace',
             previewDockOrientation: 'right',
             previewDockSize: { right: null, bottom: null },
             dockResizeSession: null,
@@ -266,6 +268,11 @@ class CodePreviewer {
         this.consoleBridge = new ConsoleBridge(this.constants.CONSOLE_MESSAGE_TYPE, this.previewScriptGenerator);
         this.consoleBridge.init(this.dom.consoleOutput, this.dom.clearConsoleBtn, this.dom.previewFrame);
 
+        this.githubPreviewManager = typeof GitHubPreviewManager !== 'undefined'
+            ? new GitHubPreviewManager(this)
+            : null;
+        this.githubPreviewManager?.init();
+
         this.updatePreviewActionButtons();
         this.updatePreviewViewportHeight();
         this.updateAdaptiveLayoutMode();
@@ -287,7 +294,42 @@ class CodePreviewer {
             toggleConsoleBtn: document.getElementById(CONTROL_IDS.TOGGLE_CONSOLE_BTN),
             refreshPreviewBtn: document.getElementById(CONTROL_IDS.REFRESH_PREVIEW_BTN),
             dockPreviewBtn: document.getElementById('dock-preview-btn'),
+            fullpagePreviewBtn: document.getElementById('fullpage-preview-btn'),
+            exitFullpageBtn: document.getElementById('exit-fullpage-btn'),
             previewDockDivider: document.getElementById('preview-dock-divider'),
+            previewModalTitle: document.getElementById('modal-title'),
+            previewLoadingOverlay: document.getElementById('preview-loading-overlay'),
+            previewLoadingText: document.getElementById('preview-loading-text'),
+            githubPreviewBtn: document.getElementById('github-preview-btn'),
+            githubModal: document.getElementById('github-preview-modal'),
+            githubModalCloseBtn: document.getElementById('github-modal-close-btn'),
+            githubUrlForm: document.getElementById('github-url-form'),
+            githubUrlInput: document.getElementById('github-url-input'),
+            githubUrlClearBtn: document.getElementById('github-url-clear-btn'),
+            githubLoadBtn: document.getElementById('github-load-btn'),
+            githubLoadFullPageBtn: document.getElementById('github-load-fullpage-btn'),
+            githubStatusBox: document.getElementById('github-status-box'),
+            githubStatusText: document.getElementById('github-status-text'),
+            githubErrorBox: document.getElementById('github-error-box'),
+            githubErrorTitle: document.getElementById('github-error-title'),
+            githubErrorCode: document.getElementById('github-error-code'),
+            githubErrorMessage: document.getElementById('github-error-message'),
+            githubRecentSection: document.getElementById('github-recent-section'),
+            githubRecentList: document.getElementById('github-recent-list'),
+            githubRecentClearBtn: document.getElementById('github-recent-clear-btn'),
+            githubPreviewBar: document.getElementById('github-preview-bar'),
+            githubBarRepo: document.getElementById('github-bar-repo'),
+            githubBarBranch: document.getElementById('github-bar-branch'),
+            githubBarPath: document.getElementById('github-bar-path'),
+            githubBarMode: document.getElementById('github-bar-mode'),
+            githubBarOpenLink: document.getElementById('github-bar-open-link'),
+            githubBarShareBtn: document.getElementById('github-bar-share-btn'),
+            githubChangeUrlBtn: document.getElementById('github-change-url-btn'),
+            githubBackWorkspaceBtn: document.getElementById('github-back-workspace-btn'),
+            githubAutoloadOverlay: document.getElementById('github-autoload-overlay'),
+            githubAutoloadStatus: document.getElementById('github-autoload-status'),
+            githubAutoloadUrl: document.getElementById('github-autoload-url'),
+            githubAutoloadCancelBtn: document.getElementById('github-autoload-cancel-btn'),
             addFileBtn: document.getElementById(CONTROL_IDS.ADD_FILE_BTN),
             addFolderBtn: document.getElementById(CONTROL_IDS.ADD_FOLDER_BTN),
             clearAllFilesBtn: document.getElementById(CONTROL_IDS.CLEAR_ALL_FILES_BTN),
@@ -315,7 +357,7 @@ class CodePreviewer {
             fileTreeContainer: document.getElementById(CONTAINER_IDS.FILE_TREE),
             modalOverlay: document.getElementById(MODAL_IDS.OVERLAY),
             previewFrame: document.getElementById(MODAL_IDS.FRAME),
-            closeModalBtn: document.querySelector('.modal-header .close-btn'),
+            closeModalBtn: document.querySelector('#preview-modal .modal-header .close-btn'),
             consoleOutput: document.getElementById(CONSOLE_ID),
             modalConsolePanel: document.getElementById(MODAL_CONSOLE_PANEL_ID),
             consoleResizeDivider: document.getElementById('console-resize-divider'),
@@ -1352,6 +1394,16 @@ This content is loaded from a markdown file.
 
         if (this.dom.refreshPreviewBtn) {
             this.setIconButtonLabel(this.dom.refreshPreviewBtn, SVG_ICONS.refresh, 'Refresh', isCompact);
+        }
+
+        if (this.dom.fullpagePreviewBtn) {
+            const isFullPage = !!this.state.isPreviewFullPage;
+            const label = isFullPage ? 'Exit Full Page' : 'Full Page';
+            const icon = isFullPage ? SVG_ICONS.minimize : SVG_ICONS.maximize;
+            this.dom.fullpagePreviewBtn.classList.toggle('active', isFullPage);
+            this.dom.fullpagePreviewBtn.setAttribute('aria-pressed', String(isFullPage));
+            this.dom.fullpagePreviewBtn.setAttribute('aria-label', isFullPage ? 'Exit full-page preview' : 'Enter full-page preview');
+            this.setIconButtonLabel(this.dom.fullpagePreviewBtn, icon, label, isCompact);
         }
     }
 
@@ -5154,6 +5206,7 @@ This content is loaded from a markdown file.
     }
 
     refreshOpenPreviews() {
+        if (this.state.previewSource === 'github') return;
         const isModalOpen = this.dom.modalOverlay?.getAttribute('aria-hidden') === 'false';
         const previewTabWindow = this.state.previewTabWindow;
         const isTabOpen = previewTabWindow && !previewTabWindow.closed;
@@ -5203,6 +5256,11 @@ This content is loaded from a markdown file.
      * Regenerates and reloads preview content in the modal iframe.
      */
     refreshModalPreview() {
+        if (this.state.previewSource === 'github' && this.githubPreviewManager) {
+            this.githubPreviewManager.refreshCurrentPreview();
+            return;
+        }
+
         const availability = this.getPreviewAvailability();
         if (!availability.allowed) {
             this.showNotification('No HTML file found. Import or create an HTML file to preview.', 'warn');
@@ -5267,22 +5325,24 @@ This content is loaded from a markdown file.
         const codeOpen = document.getElementById('code-modal')?.getAttribute('aria-hidden') === 'false';
         const mediaOpen = this.dom.mediaModal?.getAttribute('aria-hidden') === 'false';
         const settingsOpen = this.isSettingsModalOpen();
+        const githubOpen = !!this.githubPreviewManager?.isModalOpen();
         const codeModalOverDivider = codeOpen && !this.state.isCodeModalDockedLeft;
-        return codeModalOverDivider || mediaOpen || settingsOpen;
+        return codeModalOverDivider || mediaOpen || settingsOpen || githubOpen;
     }
 
     updateBackgroundScrollLock() {
         const previewOpen = this.dom.modalOverlay?.getAttribute('aria-hidden') === 'false';
         const codeOpen = document.getElementById('code-modal')?.getAttribute('aria-hidden') === 'false';
         const settingsOpen = this.isSettingsModalOpen();
-        const shouldLock = settingsOpen || codeOpen || (previewOpen && !this.state.isPreviewDocked);
+        const githubOpen = !!this.githubPreviewManager?.isModalOpen();
+        const shouldLock = settingsOpen || codeOpen || githubOpen || this.state.isPreviewFullPage || (previewOpen && !this.state.isPreviewDocked);
         document.body.classList.toggle('modal-scroll-lock', shouldLock);
     }
 
     updateDockDividerVisibility() {
         if (!this.dom.previewDockDivider) return;
 
-        const shouldShow = this.state.isPreviewDocked;
+        const shouldShow = this.state.isPreviewDocked && !this.state.isPreviewFullPage;
         const suspended = shouldShow && this.isSecondaryModalOpen();
 
         this.dom.previewDockDivider.hidden = !shouldShow;
@@ -5433,12 +5493,80 @@ This content is loaded from a markdown file.
         this.updatePreviewDockControlButtons();
     }
 
-    toggleModal(show) {
+    replacePreviewIframe({ sandbox = 'allow-scripts allow-same-origin', skipAboutBlank = false } = {}) {
+        const iframe = this.dom.previewFrame;
+        if (!iframe || !iframe.parentNode) return iframe;
+
+        const parent = iframe.parentNode;
+        iframe.removeAttribute('srcdoc');
+        iframe.src = 'about:blank';
+        const newIframe = iframe.cloneNode(false);
+        newIframe.removeAttribute('srcdoc');
+        newIframe.removeAttribute('src');
+        if (!skipAboutBlank) {
+            newIframe.src = 'about:blank';
+        }
+        if (sandbox) {
+            newIframe.setAttribute('sandbox', sandbox);
+        }
+        parent.replaceChild(newIframe, iframe);
+
+        this.dom.previewFrame = newIframe;
+        if (this.consoleBridge) {
+            this.consoleBridge.previewFrame = newIframe;
+        }
+        return newIframe;
+    }
+
+    updatePreviewModalTitle(title) {
+        if (this.dom.previewModalTitle) {
+            this.dom.previewModalTitle.textContent = title || 'Preview';
+        }
+    }
+
+    togglePreviewFullPage(forceState = null) {
+        const isModalOpen = this.dom.modalOverlay?.getAttribute('aria-hidden') === 'false';
+        const nextState = typeof forceState === 'boolean' ? forceState : !this.state.isPreviewFullPage;
+        if (nextState && !isModalOpen) return;
+
+        this.state.isPreviewFullPage = nextState;
+        document.body.classList.toggle('preview-fullpage', nextState);
+
+        if (this.dom.exitFullpageBtn) {
+            this.dom.exitFullpageBtn.hidden = !nextState;
+        }
+
+        if (this.dom.modalOverlay) {
+            this.dom.modalOverlay.setAttribute('aria-modal', nextState ? 'true' : (this.state.isPreviewDocked ? 'false' : 'true'));
+        }
+
+        this.updatePreviewDockControlButtons();
+        this.updateDockDividerVisibility();
+        this.updateBackgroundScrollLock();
+
+        if (nextState) {
+            this.dom.exitFullpageBtn?.focus?.({ preventScroll: true });
+        } else {
+            this.syncConsoleDividerPosition();
+            if (isModalOpen) {
+                this.dom.fullpagePreviewBtn?.focus?.({ preventScroll: true });
+            }
+        }
+    }
+
+    toggleModal(show, options = {}) {
         this.dom.modalOverlay.setAttribute('aria-hidden', !show);
         if (show) {
+            if (!options.keepGitHubSource && this.state.previewSource !== 'github') {
+                this.githubPreviewManager?.hideGitHubBar();
+                this.updatePreviewModalTitle('Preview');
+            }
             this.applyPreviewDockLayout();
             this.setModalConsoleVisibility(false);
         } else {
+            if (this.state.isPreviewFullPage) {
+                this.togglePreviewFullPage(false);
+            }
             this.setModalConsoleVisibility(false);
             this.togglePreviewDock(false);
             if (this.state.previewRefreshTimer) {
@@ -5446,20 +5574,14 @@ This content is loaded from a markdown file.
                 this.state.previewRefreshTimer = null;
             }
 
-            // Replace the iframe entirely on close. cloneNode(false) creates a fresh
-            // element with no running scripts, listeners, or timers — the safest teardown.
-            const iframe = this.dom.previewFrame;
-            const parent = iframe.parentNode;
-            iframe.removeAttribute('srcdoc');
-            iframe.src = 'about:blank';
-            const newIframe = iframe.cloneNode(false);
-            newIframe.removeAttribute('srcdoc');
-            newIframe.src = 'about:blank';
-            parent.replaceChild(newIframe, iframe);
+            this.githubPreviewManager?.clearProxyLoadTimer();
+            this.githubPreviewManager?.showFrameLoading(false);
+            this.githubPreviewManager?.hideGitHubBar();
+            this.state.previewSource = 'workspace';
+            this.updatePreviewModalTitle('Preview');
 
-            // Update cached references to the replacement iframe.
-            this.dom.previewFrame = newIframe;
-            this.consoleBridge.previewFrame = newIframe;
+            // Replace the iframe entirely on close with the default workspace sandbox.
+            this.replacePreviewIframe({ sandbox: 'allow-scripts allow-same-origin' });
 
             this.consoleBridge.clear();
             this.cleanupPreviewAssetUrlsIfUnused();
