@@ -44,12 +44,12 @@ cd HTML-previewer
 ### GitHub Preview on Vercel
 
 Deploying this repository to Vercel automatically enables:
-- `/api/github-resolve` — Validates GitHub URLs, disambiguates branch names containing `/` (via cached `git/matching-refs`), checks file type/size, and returns structured errors for invalid links, private repos, or rate limits.
-- `/gh/<owner>/<repo>/<refToken>/<path*>` (rewritten to `/api/github-proxy` via `vercel.json`) — Proxies repository HTML, CSS, JS/ES modules, images, fonts, and media from `raw.githubusercontent.com` with accurate MIME types, CORS headers, `Range` streaming, CDN caching, and root-relative URL rewriting inside an isolated sandboxed iframe (without `allow-same-origin`).
-- **Shareable Direct Links:** Visit `/?github_url=<github-file-url>` (raw or URL-encoded) to immediately load a GitHub HTML page in full-page preview mode with the minimal bottom-left Exit button (`&fullpage=0` opts out of full-page mode; `?github=` is also accepted as an alias).
+- `/api/github-resolve` — Validates GitHub URLs (with helpful hints for `/edit/`, `/blame/`, Gist, and GitHub Pages links), disambiguates slashed branches and tags (via cached `git/matching-refs`), falls back from `index.html` to `index.htm`, discovers `.html` entry points when a repo root or folder has no index file, checks file type/size, and returns structured errors for invalid links, private repos, or rate limits.
+- `/gh/<owner>/<repo>/<refToken>/<path*>` (rewritten to `/api/github-proxy` via `vercel.json`) — Proxies repository HTML, CSS, JS/ES modules, images, fonts, and media from `raw.githubusercontent.com` with accurate MIME types, CORS headers, `Range` streaming, streaming byte caps (redirecting oversized media/PDFs directly to GitHub), CDN caching (bypassed on explicit Refresh), and comment/string-aware root-relative URL rewriting inside an isolated sandboxed iframe (without `allow-same-origin`).
+- **Shareable Direct Links:** Visit `/?github_url=<github-file-url>` (raw or URL-encoded) to immediately load a GitHub HTML page in full-page preview mode with the minimal bottom-left Exit button (`Esc` exits even when focus is inside the preview iframe; `&fullpage=0` opts out of full-page mode; `?github=` is also accepted as an alias).
 - Optional: set `GITHUB_TOKEN` as a Vercel environment variable to raise GitHub API rate limits (or allow access to repositories readable by that token).
 
-When hosted on a static-only server without Vercel API routes, GitHub Preview automatically falls back to direct client-side fetching from `raw.githubusercontent.com`.
+When hosted on a static-only server or SPA host without Vercel API routes, GitHub Preview automatically falls back to direct client-side fetching from `raw.githubusercontent.com` with bounded asset bundling and cycle-safe CSS `@import` inlining.
 
 ## Tech Stack
 

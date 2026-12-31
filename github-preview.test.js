@@ -52,6 +52,9 @@ function makeFetchResponse({ status = 200, body = '', headers = {}, url = 'https
         async arrayBuffer() {
             return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
         },
+        async text() {
+            return buf.toString('utf8');
+        },
         async json() {
             return JSON.parse(buf.toString('utf8'));
         },
@@ -448,6 +451,285 @@ async function runTests() {
         await proxyHandler(createMockReq({ method: 'OPTIONS' }), res);
         assert.strictEqual(res.statusCode, 204);
         assert.strictEqual(res.getHeader('access-control-allow-origin'), '*');
+
+        // 6. Hardened URL / path / srcset / HTML / CSS / JS edge cases
+        assert.strictEqual(GitHubUrlUtils.normalizeRepoFilePath('..%2Fsecret'), null);
+        assert.strictEqual(GitHubUrlUtils.normalizeRepoFilePath('%2e%2e/secret'), null);
+        assert.strictEqual(GitHubUrlUtils.normalizeRepoFilePath('docs%2Findex.html'), null);
+        assert.strictEqual(GitHubUrlUtils.normalizeRepoFilePath('dir\\file.html'), null);
+
+        const wrapped = GitHubUrlUtils.parseGitHubUrl('<https://github.com/octocat/hello/blob/main/index.html>');
+        assert.strictEqual(wrapped.owner, 'octocat');
+        assert.strictEqual(wrapped.repo, 'hello');
+
+        const gistErr = GitHubUrlUtils.parseGitHubUrl('https://gist.github.com/octocat/123456');
+        assert.strictEqual(gistErr.code, 'INVALID_URL');
+        assert(gistErr.error.toLowerCase().includes('gist'));
+
+        const pagesErr = GitHubUrlUtils.parseGitHubUrl('https://octocat.github.io/demo/');
+        assert.strictEqual(pagesErr.code, 'INVALID_URL');
+        assert(pagesErr.error.toLowerCase().includes('pages'));
+
+        const editErr = GitHubUrlUtils.parseGitHubUrl('https://github.com/octocat/site/edit/main/docs/index.html');
+        assert.strictEqual(editErr.code, 'INVALID_URL');
+        assert.strictEqual(editErr.suggestedUrl, 'https://github.com/octocat/site/blob/main/docs/index.html');
+
+        assert.strictEqual(GitHubUrlUtils.isSafeGitHubUrl('https://github.com/octocat/repo/blob/main/index.html'), true);
+        assert.strictEqual(GitHubUrlUtils.isSafeGitHubUrl('javascript:alert(1)'), false);
+        assert.strictEqual(GitHubUrlUtils.isSafeGitHubUrl('https://evil.example.com/a/b'), false);
+
+        const srcsetEntries = GitHubUrlUtils.splitSrcset('/cdn-cgi/image/w=400,q=80/img.jpg 1x, data:image/svg+xml;utf8,<svg/> 2x, /hi.png');
+        assert.strictEqual(srcsetEntries.length, 3);
+        assert.strictEqual(srcsetEntries[0].url, '/cdn-cgi/image/w=400,q=80/img.jpg');
+        assert.strictEqual(srcsetEntries[0].descriptor, '1x');
+        assert.strictEqual(srcsetEntries[1].url, 'data:image/svg+xml;utf8,<svg/>');
+        assert.strictEqual(srcsetEntries[1].descriptor, '2x');
+        assert.strictEqual(srcsetEntries[2].url, '/hi.png');
+
+        // Single-pass preservation handles "<!--" inside <script> without swallowing real HTML
+        const trickyHtml = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'"><script>const open = "<!--";</script ></head><body><img src="/real.png"><!-- <img src="/hidden.png"> --></body></html>`;
+        const trickyOut = githubServerUtils.rewriteHtmlDocument(trickyHtml, {
+            owner: 'octocat',
+            repo: 'site',
+            ref: 'main',
+            refToken: 'main',
+            filePath: 'index.html',
+            basePrefix,
+            sourceUrl: 'https://github.com/octocat/site/blob/main/index.html'
+        });
+        assert(!trickyOut.includes('Content-Security-Policy'), 'meta CSP should be stripped inside isolated proxy HTML');
+        assert(trickyOut.includes(`src="${basePrefix}real.png"`), 'real image after script containing <!-- must be rewritten');
+        assert(trickyOut.includes('<!-- <img src="/hidden.png"> -->'), 'commented image must remain untouched');
+        assert(trickyOut.includes('localStorage'), 'shim should include opaque-sandbox Storage fallback');
+        assert(trickyOut.includes('github-preview-escape'), 'shim should forward Escape key');
+        const trickyShim = trickyOut.match(/<script data-html-previewer-shim="true">([\s\S]*?)<\/script>/);
+        assert(trickyShim, 'shim script must exist in tricky HTML');
+        new vm.Script(trickyShim[1]);
+
+        // CSS comment preservation
+        const cssWithComment = `/* background: url(/ignored.png); */ .hero { background: url(/real.png); }`;
+        const cssOut = githubServerUtils.rewriteCssUrls(cssWithComment, basePrefix);
+        assert(cssOut.includes('/* background: url(/ignored.png); */'));
+        assert(cssOut.includes(`url("${basePrefix}real.png")`));
+
+        // Minified ESM, template literal, comment, and regex safety in rewriteJsImports
+        const trickyJs = [
+            `import{a}from'/js/min.js';export*from'/js/all.js';`,
+            `function f(){}import'/js/after-brace.js';`,
+            `// import fake from '/js/comment.js';`,
+            `/* import fake2 from '/js/block-comment.js'; */`,
+            `const tpl = \`import fake3 from '/js/template.js'\`;`,
+            `const re = /foo'bar/; const ok = import('/js/dyn.js');`
+        ].join('\n');
+        const trickyJsOut = githubServerUtils.rewriteJsImports(trickyJs, basePrefix);
+        assert(trickyJsOut.includes(`'${basePrefix}js/min.js'`));
+        assert(trickyJsOut.includes(`'${basePrefix}js/all.js'`));
+        assert(trickyJsOut.includes(`'${basePrefix}js/after-brace.js'`));
+        assert(trickyJsOut.includes(`'${basePrefix}js/dyn.js'`));
+        assert(trickyJsOut.includes(`from '/js/comment.js'`));
+        assert(trickyJsOut.includes(`from '/js/block-comment.js'`));
+        assert(trickyJsOut.includes(`from '/js/template.js'`));
+
+        // 7. Slashed tags disambiguation, index.htm fallback, suggestions, streaming byte cap, and _r cache-bust
+        global.fetch = async (url, init = {}) => {
+            if (url === 'https://raw.githubusercontent.com/octocat/tagrepo/release/v2/index.html') {
+                return makeFetchResponse({ status: 200, body: '<!doctype html><html><body>Tag OK</body></html>', url });
+            }
+            if (url === 'https://api.github.com/repos/octocat/tagrepo/git/matching-refs/heads/release') {
+                return makeFetchResponse({ status: 200, body: '[]', headers: { 'content-type': 'application/json' }, url });
+            }
+            if (url === 'https://api.github.com/repos/octocat/tagrepo/git/matching-refs/tags/release') {
+                return makeFetchResponse({
+                    status: 200,
+                    body: JSON.stringify([{ ref: 'refs/tags/release/v2' }]),
+                    headers: { 'content-type': 'application/json' },
+                    url
+                });
+            }
+            if (url === 'https://api.github.com/repos/octocat/htm-repo') {
+                return makeFetchResponse({ status: 200, body: JSON.stringify({ default_branch: 'main' }), headers: { 'content-type': 'application/json' }, url });
+            }
+            if (url === 'https://raw.githubusercontent.com/octocat/htm-repo/main/index.htm') {
+                return makeFetchResponse({ status: 200, body: '<!doctype html><html><body>HTM</body></html>', url });
+            }
+            if (url === 'https://api.github.com/repos/octocat/suggest-repo') {
+                return makeFetchResponse({ status: 200, body: JSON.stringify({ default_branch: 'main' }), headers: { 'content-type': 'application/json' }, url });
+            }
+            if (url === 'https://api.github.com/repos/octocat/suggest-repo/contents?ref=main') {
+                return makeFetchResponse({
+                    status: 200,
+                    body: JSON.stringify([
+                        { type: 'file', path: 'README.md' },
+                        { type: 'file', path: 'demo.html' }
+                    ]),
+                    headers: { 'content-type': 'application/json' },
+                    url
+                });
+            }
+            if (url === 'https://api.github.com/repos/octocat/suggest-repo/contents/docs?ref=main') {
+                return makeFetchResponse({
+                    status: 200,
+                    body: JSON.stringify([{ type: 'file', path: 'docs/app.html' }]),
+                    headers: { 'content-type': 'application/json' },
+                    url
+                });
+            }
+            if (url === 'https://raw.githubusercontent.com/octocat/site/main/big.png') {
+                // Stream > 4 MB with omitted content-length header to test streaming cap redirect
+                const bigChunk = new Uint8Array(2 * 1024 * 1024 + 1024);
+                let sent = 0;
+                return {
+                    ok: true,
+                    status: 200,
+                    url,
+                    headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'image/png' : null) },
+                    body: {
+                        getReader() {
+                            return {
+                                async read() {
+                                    if (sent >= 3) return { done: true, value: undefined };
+                                    sent += 1;
+                                    return { done: false, value: bigChunk };
+                                },
+                                async cancel() {}
+                            };
+                        },
+                        async cancel() {}
+                    }
+                };
+            }
+            if (url === 'https://raw.githubusercontent.com/octocat/site/main/fresh.html') {
+                assert.strictEqual(init.cache, 'no-store');
+                return makeFetchResponse({
+                    status: 200,
+                    body: '<!doctype html><html><body>Fresh</body></html>',
+                    headers: { 'content-type': 'text/html', etag: '"v1"' },
+                    url
+                });
+            }
+            return makeFetchResponse({ status: 404, url });
+        };
+
+        res = createMockRes();
+        await resolveHandler(createMockReq({ query: { url: 'https://github.com/octocat/tagrepo/blob/release/v2/index.html' } }), res);
+        assert.strictEqual(res.statusCode, 200);
+        assert.strictEqual(JSON.parse(res.bodyText).ref, 'release/v2');
+        assert.strictEqual(JSON.parse(res.bodyText).filePath, 'index.html');
+
+        res = createMockRes();
+        await resolveHandler(createMockReq({ query: { url: 'https://github.com/octocat/htm-repo' } }), res);
+        assert.strictEqual(res.statusCode, 200);
+        assert.strictEqual(JSON.parse(res.bodyText).filePath, 'index.htm');
+
+        res = createMockRes();
+        await resolveHandler(createMockReq({ query: { url: 'https://github.com/octocat/suggest-repo' } }), res);
+        assert.strictEqual(res.statusCode, 404);
+        const suggestPayload = JSON.parse(res.bodyText);
+        assert.strictEqual(suggestPayload.suggestions.length, 2);
+        assert.strictEqual(suggestPayload.suggestions[0].filePath, 'demo.html');
+
+        res = createMockRes();
+        await proxyHandler(createMockReq({
+            url: '/gh/octocat/site/main/big.png',
+            query: { __gh_owner: 'octocat', __gh_repo: 'site', __gh_ref: 'main', __gh_path: 'big.png' }
+        }), res);
+        assert.strictEqual(res.statusCode, 302);
+        assert.strictEqual(res.getHeader('location'), 'https://raw.githubusercontent.com/octocat/site/main/big.png');
+
+        res = createMockRes();
+        await proxyHandler(createMockReq({
+            url: '/gh/octocat/site/main/fresh.html?_r=12345',
+            query: { __gh_owner: 'octocat', __gh_repo: 'site', __gh_ref: 'main', __gh_path: 'fresh.html', _r: '12345' },
+            headers: { 'if-none-match': '"v1"' }
+        }), res);
+        assert.strictEqual(res.statusCode, 200);
+        assert.strictEqual(res.getHeader('cache-control'), 'no-store');
+        assert.strictEqual(res.getHeader('etag'), undefined);
+
+        // 8. Client-side GitHubPreviewManager behavioral tests via vm
+        const fs = require('fs');
+        const path = require('path');
+        const managerSource = fs.readFileSync(path.join(__dirname, 'js/github/GitHubPreviewManager.js'), 'utf8');
+        const storageMap = new Map([['codepreviewer.githubRecentUrls', JSON.stringify([null, { url: 'javascript:alert(1)' }, { url: 'https://github.com/octocat/ok/blob/main/index.html', repoLabel: 'octocat/ok', filePath: 'index.html' }])]]);
+        const sandboxCtx = {
+            window: {
+                GitHubUrlUtils,
+                location: { protocol: 'https:', origin: 'https://preview.example', pathname: '/' },
+                addEventListener() {}
+            },
+            document: { documentElement: { classList: { add() {}, remove() {} } }, activeElement: null, contains: () => false },
+            localStorage: {
+                getItem: (k) => storageMap.get(k) ?? null,
+                setItem: (k, v) => storageMap.set(k, v)
+            },
+            escapeHtml: (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
+            fetch: async () => makeFetchResponse({ status: 200, body: '<!doctype html><html><body>SPA</body></html>', headers: { 'content-type': 'text/html' } }),
+            AbortController,
+            setTimeout,
+            clearTimeout,
+            btoa: (str) => Buffer.from(str, 'binary').toString('base64'),
+            Uint8Array,
+            URL,
+            console
+        };
+        sandboxCtx.window.fetch = sandboxCtx.fetch;
+        vm.runInNewContext(managerSource + '\nthis.GitHubPreviewManager = GitHubPreviewManager;', sandboxCtx);
+
+        let fullPageExited = false;
+        const mockFrameWin = {};
+        const mockApp = {
+            dom: { previewFrame: { contentWindow: mockFrameWin } },
+            state: { previewSource: 'github', isPreviewFullPage: true },
+            togglePreviewFullPage(v) { if (v === false) fullPageExited = true; },
+            updatePreviewModalTitle() {},
+            showNotification() {}
+        };
+        const mgr = new sandboxCtx.GitHubPreviewManager(mockApp);
+
+        // Recent URLs sanitization
+        assert.strictEqual(mgr.recentUrls.length, 1);
+        assert.strictEqual(mgr.recentUrls[0].repoLabel, 'octocat/ok');
+
+        // SPA HTTP 200 HTML rewrite triggers client fallback (not UPSTREAM_ERROR)
+        const spaAttempt = await mgr.tryServerResolve('https://github.com/octocat/site/blob/main/index.html');
+        assert.strictEqual(spaAttempt.kind, 'unavailable');
+
+        // Asset extractor ignores <a> and <link rel="canonical">
+        const extractedAssets = mgr.extractAssetPathsFromHtml(
+            `<html><head><link rel="canonical" href="/canon.html"><link rel="stylesheet" href="/css/main.css"></head><body><a href="/README.md">Docs</a><img src="img/a.png"></body></html>`,
+            'docs/index.html'
+        );
+        assert(extractedAssets.includes('css/main.css'));
+        assert(extractedAssets.includes('docs/img/a.png'));
+        assert(!extractedAssets.includes('canon.html'));
+        assert(!extractedAssets.includes('README.md'));
+
+        // Circular CSS @import does not throw stack overflow
+        sandboxCtx.fetch = async (u) => {
+            if (u.endsWith('/a.css')) return makeFetchResponse({ status: 200, body: '@import "b.css"; .a{color:red}', url: u });
+            if (u.endsWith('/b.css')) return makeFetchResponse({ status: 200, body: '@import "a.css"; .b{color:blue}', url: u });
+            if (u.endsWith('/big-img.png')) {
+                return makeFetchResponse({ status: 200, body: Buffer.alloc(3 * 1024 * 1024), headers: { 'content-type': 'image/png' }, url: u });
+            }
+            return makeFetchResponse({ status: 404, url: u });
+        };
+        const bundle = await mgr.bundleClientAssets(
+            'octocat', 'site', 'main', 'index.html',
+            `<!doctype html><html><head><link rel="stylesheet" href="a.css"><script type="module">import './mod.js';</script></head><body><img src="big-img.png"></body></html>`
+        );
+        assert(bundle.html.includes('.a{color:red}'));
+        assert(bundle.html.includes('.b{color:blue}'));
+        assert(bundle.html.includes('https://raw.githubusercontent.com/octocat/site/main/big-img.png'), 'oversized image should link directly to raw GitHub');
+        assert.strictEqual(bundle.skippedCount, 0, 'oversized redirected media should not count as skipped failure');
+        assert.strictEqual(bundle.hasRelativeModuleImports, true);
+
+        // handleIframeMessage rejects traversal path and handles Escape
+        mgr.currentSession = { owner: 'octocat', repo: 'site', ref: 'main', refToken: 'main', filePath: 'index.html', sourceUrl: 'https://github.com/octocat/site/blob/main/index.html', proxyUrl: '/gh/octocat/site/main/index.html', mode: 'proxy' };
+        mgr.handleIframeMessage({ source: mockFrameWin, data: { type: 'github-preview-meta', ref: '../evil', filePath: '../secret.html', title: 'Bad' } });
+        assert.strictEqual(mgr.currentSession.ref, 'main');
+        assert.strictEqual(mgr.currentSession.filePath, 'index.html');
+        mgr.handleIframeMessage({ source: mockFrameWin, data: { type: 'github-preview-escape' } });
+        assert.strictEqual(fullPageExited, true);
     } finally {
         global.fetch = originalFetch;
     }

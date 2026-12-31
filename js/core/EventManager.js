@@ -87,6 +87,12 @@ class EventManager {
 
             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                 e.preventDefault();
+                if (app.githubPreviewManager?.isModalOpen()) {
+                    if (!app.dom.githubLoadBtn?.disabled) {
+                        app.githubPreviewManager.loadFromInput({ fullPage: false });
+                    }
+                    return;
+                }
                 app.renderPreview('modal');
                 return;
             }

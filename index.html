@@ -18,7 +18,7 @@
     <script>
         (function () {
             try {
-                if (/(?:^|[?&])github_url=/i.test(window.location.search) && !/(?:^|[?&])fullpage=(?:0|false)(?:&|$)/i.test(window.location.search)) {
+                if (/(?:^|[?&])github_url=[^&#]+/i.test(window.location.search) && !/(?:^|[?&])fullpage=(?:0|false)(?:&|$)/i.test(window.location.search)) {
                     document.documentElement.classList.add('github-autoload-pending');
                 }
             } catch (_e) {}
@@ -166,6 +166,7 @@
                 <div id="preview-loading-overlay" class="preview-loading-overlay" role="status" aria-live="polite" hidden>
                     <div class="github-spinner" aria-hidden="true"></div>
                     <span id="preview-loading-text">Loading GitHub page...</span>
+                    <div id="preview-loading-actions" class="preview-loading-actions" hidden></div>
                 </div>
                 <div id="console-resize-divider" class="console-resize-divider hidden" aria-hidden="true"></div>
                 <div id="modal-console-panel" class="modal-console-panel hidden" aria-hidden="true">
@@ -499,6 +500,7 @@
                         >
                         <button type="button" id="github-url-clear-btn" class="github-url-clear-btn" aria-label="Clear URL" hidden>&times;</button>
                     </div>
+                    <div id="github-parse-preview" class="github-parse-preview" aria-live="polite" hidden></div>
                     <div id="github-supported-formats" class="github-supported-formats">
                         <span>Supports:</span>
                         <code>github.com/…/blob/…</code>
@@ -526,6 +528,8 @@
                         <span id="github-error-code" class="github-error-code">ERROR</span>
                     </div>
                     <p id="github-error-message" class="github-error-message"></p>
+                    <div id="github-error-suggestions" class="github-error-suggestions" hidden></div>
+                    <div id="github-error-actions" class="github-error-actions" hidden></div>
                 </div>
 
                 <section id="github-recent-section" class="github-recent-section" aria-label="Recent GitHub previews" hidden>

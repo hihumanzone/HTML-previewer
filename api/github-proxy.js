@@ -4,6 +4,7 @@ const {
     GitHubUrlUtils,
     MAX_PROXY_BYTES,
     fetchUpstream,
+    readResponseWithLimit,
     mapUpstreamStatusError,
     rewriteCssUrls,
     rewriteJsImports,
@@ -13,6 +14,26 @@ const {
     buildProxyHtmlErrorPage,
     resolveMimeType
 } = require('./_github-utils.js');
+
+function hasCacheBustParam(req) {
+    if (req.query && req.query._r !== undefined) return true;
+    if (req.url) {
+        try {
+            return new URL(req.url, 'http://localhost').searchParams.has('_r');
+        } catch (_err) {
+            return false;
+        }
+    }
+    return false;
+}
+
+function isRedirectableLargeAsset(filePath) {
+    const extMime = GitHubUrlUtils.getMimeTypeFromPath(filePath) || '';
+    return extMime.startsWith('image/')
+        || extMime.startsWith('video/')
+        || extMime.startsWith('audio/')
+        || extMime === 'application/pdf';
+}
 
 function extractProxyParams(req) {
     const query = req.query || {};
@@ -33,7 +54,12 @@ function extractProxyParams(req) {
 
     // Fallback: parse /gh/<owner>/<repo>/<refToken>/<path...> directly from req.url
     if ((!owner || !repo || !refToken) && req.url) {
-        const parsedUrl = new URL(req.url, 'http://localhost');
+        let parsedUrl;
+        try {
+            parsedUrl = new URL(req.url, 'http://localhost');
+        } catch (_err) {
+            return { owner: '', repo: '', refToken: '', rawPath: '' };
+        }
         const ghMatch = parsedUrl.pathname.match(/^\/gh\/([^/]+)\/([^/]+)\/([^/]+)(?:\/(.*))?$/);
         if (ghMatch) {
             owner = ghMatch[1];
@@ -109,21 +135,27 @@ module.exports = async function handler(req, res) {
     const basePrefix = GitHubUrlUtils.buildProxyBasePrefix(owner, repo, canonicalRefToken);
     const rawUrl = GitHubUrlUtils.buildRawUrl(owner, repo, ref, filePath);
     const sourceUrl = GitHubUrlUtils.buildBlobUrl(owner, repo, displayRef, filePath);
+    const isCacheBust = hasCacheBustParam(req);
 
     const upstreamHeaders = {};
     if (req.headers?.range) upstreamHeaders.Range = req.headers.range;
-    if (req.headers?.['if-none-match']) upstreamHeaders['If-None-Match'] = req.headers['if-none-match'];
-    if (req.headers?.['if-modified-since']) upstreamHeaders['If-Modified-Since'] = req.headers['if-modified-since'];
+    if (!isCacheBust) {
+        if (req.headers?.['if-none-match']) upstreamHeaders['If-None-Match'] = req.headers['if-none-match'];
+        if (req.headers?.['if-modified-since']) upstreamHeaders['If-Modified-Since'] = req.headers['if-modified-since'];
+    }
 
     try {
         const upstreamRes = await fetchUpstream(rawUrl, {
             method: req.method,
-            headers: upstreamHeaders
+            headers: upstreamHeaders,
+            ...(isCacheBust ? { cache: 'no-store' } : {})
         });
+
+        const cacheControl = isCacheBust ? 'no-store' : getCacheControlForRef(displayRef);
 
         if (upstreamRes.status === 304) {
             res.statusCode = 304;
-            res.setHeader('Cache-Control', getCacheControlForRef(displayRef));
+            res.setHeader('Cache-Control', cacheControl);
             res.end();
             return;
         }
@@ -141,21 +173,24 @@ module.exports = async function handler(req, res) {
         const contentRange = upstreamRes.headers.get('content-range');
         const acceptRanges = upstreamRes.headers.get('accept-ranges');
 
-        if (etag) res.setHeader('ETag', etag);
+        if (etag && !isCacheBust) res.setHeader('ETag', etag);
         if (acceptRanges) res.setHeader('Accept-Ranges', acceptRanges);
-        res.setHeader('Cache-Control', getCacheControlForRef(displayRef));
+        res.setHeader('Cache-Control', cacheControl);
 
-        // Guard against Vercel Serverless Function 4.5 MB response limit
-        if (contentLength > MAX_PROXY_BYTES && upstreamRes.status !== 206) {
-            try { await upstreamRes.body?.cancel(); } catch (_err) {}
-            const extMime = GitHubUrlUtils.getMimeTypeFromPath(filePath) || '';
-            if (extMime.startsWith('image/') || extMime.startsWith('video/') || extMime.startsWith('audio/')) {
+        const respondTooLarge = () => {
+            if (isRedirectableLargeAsset(filePath)) {
                 res.statusCode = 302;
                 res.setHeader('Location', rawUrl);
                 res.end();
                 return;
             }
             sendError(req, res, 413, 'FILE_TOO_LARGE', 'This file exceeds the 4 MB serverless proxy limit.', 'File Too Large');
+        };
+
+        // Guard against Vercel Serverless Function 4.5 MB response limit
+        if (contentLength > MAX_PROXY_BYTES && upstreamRes.status !== 206) {
+            try { await upstreamRes.body?.cancel(); } catch (_err) {}
+            respondTooLarge();
             return;
         }
 
@@ -168,9 +203,16 @@ module.exports = async function handler(req, res) {
             return;
         }
 
-        const buffer = Buffer.from(await upstreamRes.arrayBuffer());
-        if (buffer.byteLength > MAX_PROXY_BYTES && upstreamRes.status !== 206) {
-            sendError(req, res, 413, 'FILE_TOO_LARGE', 'This file exceeds the 4 MB serverless proxy limit.', 'File Too Large');
+        const buffer = upstreamRes.status === 206
+            ? Buffer.from(await upstreamRes.arrayBuffer())
+            : (await (async () => {
+                const readResult = await readResponseWithLimit(upstreamRes, MAX_PROXY_BYTES);
+                if (readResult.exceeded) return null;
+                return readResult.buffer;
+            })());
+
+        if (!buffer) {
+            respondTooLarge();
             return;
         }
 

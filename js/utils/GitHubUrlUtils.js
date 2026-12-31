@@ -125,7 +125,7 @@
         for (const seg of segments) {
             if (!seg || seg === '.') continue;
             if (seg === '..') return null;
-            if (/[\x00-\x1f\x7f\\]/.test(seg)) return null;
+            if (/[\x00-\x1f\x7f/\\]/.test(seg)) return null;
             out.push(seg);
         }
         return out.join('/');
@@ -282,12 +282,21 @@
         }
 
         let trimmed = rawInput.trim();
+        // Strip wrapping angle brackets or quotes from chat/markdown copy-paste
+        while (
+            trimmed.length >= 2
+            && ((trimmed.startsWith('<') && trimmed.endsWith('>'))
+                || (trimmed.startsWith('"') && trimmed.endsWith('"'))
+                || (trimmed.startsWith("'") && trimmed.endsWith("'")))
+        ) {
+            trimmed = trimmed.slice(1, -1).trim();
+        }
         if (!trimmed) {
             return { error: 'Please enter a GitHub URL.', code: 'INVALID_URL' };
         }
 
         // Allow pasting URLs without scheme (e.g. github.com/owner/repo/blob/main/index.html)
-        if (/^(?:www\.)?(?:github\.com|raw\.githubusercontent\.com)\//i.test(trimmed)) {
+        if (/^(?:www\.)?(?:github\.com|raw\.githubusercontent\.com|gist\.github\.com)\//i.test(trimmed)) {
             trimmed = 'https://' + trimmed;
         }
 
@@ -310,6 +319,20 @@
 
         const host = parsed.hostname.toLowerCase();
         const rawSegments = parsed.pathname.split('/').filter((seg) => seg.length > 0);
+
+        if (host === 'gist.github.com' || host === 'gist.githubusercontent.com') {
+            return {
+                error: 'GitHub Gists are not supported yet. Paste a link to an HTML file inside a GitHub repository.',
+                code: 'INVALID_URL'
+            };
+        }
+
+        if (host.endsWith('.github.io')) {
+            return {
+                error: 'This is already a live GitHub Pages URL. Open it directly in a browser tab, or paste the source repository HTML file link.',
+                code: 'INVALID_URL'
+            };
+        }
 
         if (host === 'raw.githubusercontent.com') {
             if (rawSegments.length < 4) {
@@ -421,6 +444,25 @@
                 };
             }
 
+            if (mode === 'edit' || mode === 'blame') {
+                const candidates = tail.length >= 2 ? buildRefPathCandidates(tail, { isTree: false }) : [];
+                const suggestedUrl = candidates.length > 0
+                    ? buildBlobUrl(owner, repo, candidates[0].ref, candidates[0].filePath)
+                    : null;
+                return {
+                    error: `GitHub /${mode}/ links are not previewed directly. Use the matching /blob/ URL instead.`,
+                    code: 'INVALID_URL',
+                    ...(suggestedUrl ? { suggestedUrl } : {})
+                };
+            }
+
+            if (['commits', 'commit', 'releases', 'issues', 'pull', 'actions', 'settings', 'wiki'].includes(mode)) {
+                return {
+                    error: `GitHub /${mode}/ pages cannot be previewed. Paste a link to a repository HTML file (/blob/...) or the repository root.`,
+                    code: 'INVALID_URL'
+                };
+            }
+
             return {
                 error: 'Unsupported GitHub URL type. Paste a link to an HTML file (github.com/.../blob/... or raw.githubusercontent.com/...).',
                 code: 'INVALID_URL'
@@ -521,6 +563,135 @@
         };
     }
 
+    /**
+     * Checks that a URL is an HTTPS link pointing at github.com.
+     */
+    function isSafeGitHubUrl(rawUrl) {
+        if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+        try {
+            const parsed = new URL(rawUrl);
+            const host = parsed.hostname.toLowerCase();
+            return parsed.protocol === 'https:' && (host === 'github.com' || host === 'www.github.com');
+        } catch (_err) {
+            return false;
+        }
+    }
+
+    /**
+     * Spec-aware srcset parser that preserves commas inside data: URIs or CDN path segments.
+     * Returns array of { url, descriptor } entries.
+     */
+    function splitSrcset(srcsetValue) {
+        const input = String(srcsetValue || '');
+        const entries = [];
+        let i = 0;
+        const len = input.length;
+
+        while (i < len) {
+            while (i < len && /[\s,]/.test(input[i])) i += 1;
+            if (i >= len) break;
+
+            let url = '';
+            while (i < len && !/\s/.test(input[i])) {
+                url += input[i];
+                i += 1;
+            }
+
+            let descriptor = '';
+            if (url.endsWith(',') && !/^data:/i.test(url)) {
+                url = url.replace(/,+$/, '');
+            } else {
+                while (i < len && /\s/.test(input[i])) i += 1;
+                // Handle data: URLs with commas when followed by no space descriptor
+                let descStart = i;
+                let parenDepth = 0;
+                while (i < len) {
+                    const ch = input[i];
+                    if (ch === '(') parenDepth += 1;
+                    else if (ch === ')' && parenDepth > 0) parenDepth -= 1;
+                    else if (ch === ',' && parenDepth === 0) break;
+                    i += 1;
+                }
+                descriptor = input.slice(descStart, i).trim();
+                if (i < len && input[i] === ',') i += 1;
+            }
+
+            if (url) {
+                entries.push({ url, descriptor });
+            }
+        }
+
+        return entries;
+    }
+
+    /**
+     * Runs a transform function on HTML while preserving comments, <script>, and <textarea>
+     * blocks in a single pass so constructs like "<!--" inside scripts never mask real markup.
+     */
+    function withPreservedHtmlBlocks(html, transform) {
+        const source = String(html || '');
+        const blocks = [];
+        let prefix = '\uE001GH_PRESERVE_';
+        while (source.includes(prefix)) prefix += '_';
+
+        const blockPattern = /<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script\s*>|<textarea\b[^>]*>[\s\S]*?<\/textarea\s*>/gi;
+        const masked = source.replace(blockPattern, (match) => {
+            const token = `${prefix}${blocks.length}__`;
+            blocks.push(match);
+            return token;
+        });
+
+        if (blocks.length === 0) {
+            return transform(source);
+        }
+
+        const transformed = transform(masked);
+        const restorePattern = new RegExp(`${prefix}(\\d+)__`, 'g');
+        return transformed.replace(restorePattern, (m, idx) => {
+            const original = blocks[Number(idx)];
+            return typeof original === 'string' ? original : m;
+        });
+    }
+
+    /**
+     * Injects a snippet into <head> after leading charset/viewport/base meta tags,
+     * ignoring fake <head> occurrences inside comments, scripts, or textareas.
+     */
+    function injectIntoHtmlHead(html, snippet) {
+        const source = String(html || '');
+        let injected = false;
+
+        const out = withPreservedHtmlBlocks(source, (safe) => {
+            const headOpenMatch = safe.match(/<head\b[^>]*>/i);
+            if (headOpenMatch) {
+                injected = true;
+                const headStart = headOpenMatch.index + headOpenMatch[0].length;
+                const afterHead = safe.slice(headStart);
+                const leadingMetaMatch = afterHead.match(/^(\s*(?:(?:<meta\b[^>]*>|<base\b[^>]*>)\s*)+)/i);
+                const insertOffset = leadingMetaMatch ? headStart + leadingMetaMatch[0].length : headStart;
+                return safe.slice(0, insertOffset) + '\n' + snippet + '\n' + safe.slice(insertOffset);
+            }
+
+            const htmlOpenMatch = safe.match(/<html\b[^>]*>/i);
+            if (htmlOpenMatch) {
+                injected = true;
+                const idx = htmlOpenMatch.index + htmlOpenMatch[0].length;
+                return safe.slice(0, idx) + `\n<head>\n${snippet}\n</head>\n` + safe.slice(idx);
+            }
+
+            const doctypeMatch = safe.match(/^\s*<!doctype[^>]*>/i);
+            if (doctypeMatch) {
+                injected = true;
+                const idx = doctypeMatch.index + doctypeMatch[0].length;
+                return safe.slice(0, idx) + `\n${snippet}\n` + safe.slice(idx);
+            }
+
+            return safe;
+        });
+
+        return injected ? out : `${snippet}\n${source}`;
+    }
+
     return {
         MAX_REF_CANDIDATES,
         EXTENSION_MIME_MAP,
@@ -537,12 +708,16 @@
         buildRawUrl,
         buildBlobUrl,
         isCommitSha,
+        isSafeGitHubUrl,
         getFileExtension,
         getMimeTypeFromPath,
         isHtmlPath,
         isCssPath,
         isJsPath,
         looksLikeHtmlContent,
+        splitSrcset,
+        withPreservedHtmlBlocks,
+        injectIntoHtmlHead,
         parseGitHubUrl,
         normalizeDisplayRef,
         extractGitHubQueryParam

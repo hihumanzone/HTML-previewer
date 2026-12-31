@@ -2287,6 +2287,7 @@ body.modal-scroll-lock .container {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: var(--space-sm);
     padding: var(--space-sm) var(--space-lg);
     border-bottom: 1px solid var(--border-subtle);
     background: hsl(var(--h-bg) var(--s-bg) 10%);
@@ -2299,12 +2300,23 @@ body.modal-scroll-lock .container {
     display: flex;
     align-items: center;
     gap: var(--space-sm);
+    min-width: 0;
+}
+
+#preview-modal .modal-header h2 {
+    display: block;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .modal-controls {
     display: flex;
     align-items: center;
     gap: var(--space-sm);
+    flex-shrink: 0;
 }
 
 .modal-body {
@@ -3972,10 +3984,104 @@ body.compact-editor-layout .app-header {
     color: hsl(350 90% 80%);
 }
 
+.github-parse-preview {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    color: hsl(142 65% 68%);
+    background: hsl(var(--success-accent-hsl) / 0.08);
+    border: 1px solid hsl(var(--success-accent-hsl) / 0.24);
+    border-radius: var(--radius-xs);
+    padding: 5px 9px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.github-parse-preview[hidden] {
+    display: none;
+}
+
 .github-error-message {
     font-size: var(--text-xs);
     color: var(--text-main);
     line-height: 1.45;
+}
+
+.github-error-suggestions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.github-error-suggestions[hidden] {
+    display: none;
+}
+
+.github-suggestion-chip {
+    padding: 4px 9px;
+    border-radius: var(--radius-pill);
+    border: 1px solid hsl(var(--primary-accent-hsl) / 0.35);
+    background: hsl(var(--primary-accent-hsl) / 0.12);
+    color: var(--text-heading);
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    font-weight: 500;
+    cursor: pointer;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: background var(--transition-fast) ease, border-color var(--transition-fast) ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .github-suggestion-chip:hover {
+        background: hsl(var(--primary-accent-hsl) / 0.22);
+        border-color: hsl(var(--primary-accent-hsl) / 0.65);
+    }
+}
+
+.github-error-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.github-error-actions[hidden] {
+    display: none;
+}
+
+.github-error-action-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 5px 11px;
+    border-radius: var(--radius-xs);
+    border: 1px solid var(--border-color);
+    background: var(--button-surface);
+    color: var(--text-main);
+    font-family: inherit;
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background var(--transition-fast) ease, border-color var(--transition-fast) ease, color var(--transition-fast) ease;
+}
+
+.github-error-action-btn.is-primary {
+    border-color: hsl(var(--primary-accent-hsl) / 0.6);
+    background: hsl(var(--primary-accent-hsl) / 0.2);
+    color: var(--text-heading);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .github-error-action-btn:hover {
+        background: var(--button-surface-hover);
+        border-color: hsl(var(--primary-accent-hsl) / 0.55);
+        color: var(--text-heading);
+    }
 }
 
 /* Recent GitHub URLs */
@@ -4014,8 +4120,13 @@ body.compact-editor-layout .app-header {
     border-radius: var(--radius-xs);
 }
 
+.github-recent-clear-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
 @media (hover: hover) and (pointer: fine) {
-    .github-recent-clear-btn:hover {
+    .github-recent-clear-btn:hover:not(:disabled) {
         color: var(--text-main);
         background: var(--bg-surface-elevated);
     }
@@ -4028,8 +4139,16 @@ body.compact-editor-layout .app-header {
     gap: 4px;
 }
 
+.github-recent-row {
+    display: flex;
+    align-items: stretch;
+    gap: 4px;
+    min-width: 0;
+}
+
 .github-recent-item {
-    width: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -4046,10 +4165,31 @@ body.compact-editor-layout .app-header {
     transition: border-color var(--transition-fast) ease, background var(--transition-fast) ease;
 }
 
+.github-recent-remove-btn {
+    flex: 0 0 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-app);
+    color: var(--text-subtle);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+    transition: color var(--transition-fast) ease, background var(--transition-fast) ease, border-color var(--transition-fast) ease;
+}
+
 @media (hover: hover) and (pointer: fine) {
     .github-recent-item:hover {
         border-color: hsl(var(--primary-accent-hsl) / 0.45);
         background: var(--bg-surface-elevated);
+    }
+
+    .github-recent-remove-btn:hover {
+        color: hsl(350 80% 72%);
+        background: hsla(350, 80%, 55%, 0.12);
+        border-color: hsla(350, 80%, 55%, 0.3);
     }
 }
 
@@ -4096,26 +4236,30 @@ body.compact-editor-layout .app-header {
     gap: 8px;
     min-width: 0;
     flex: 1;
+    overflow: hidden;
 }
 
 .github-bar-repo {
     font-weight: 700;
     color: var(--text-heading);
     white-space: nowrap;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .github-bar-branch {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
+    display: inline-block;
     padding: 1px 7px;
     border-radius: var(--radius-pill);
     background: hsl(var(--h-bg) var(--s-bg) 19%);
     border: 1px solid var(--border-color);
     font-family: var(--font-mono);
     font-size: 0.68rem;
+    line-height: 1.4;
     color: var(--text-main);
     max-width: 160px;
+    flex-shrink: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -4160,7 +4304,8 @@ body.compact-editor-layout .app-header {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 3px 8px;
+    height: 24px;
+    padding: 0 8px;
     border-radius: var(--radius-xs);
     border: 1px solid var(--border-color);
     background: var(--bg-surface);
@@ -4168,6 +4313,7 @@ body.compact-editor-layout .app-header {
     font-family: inherit;
     font-size: 0.7rem;
     font-weight: 600;
+    line-height: 1;
     text-decoration: none;
     cursor: pointer;
     white-space: nowrap;
@@ -4209,9 +4355,124 @@ body.compact-editor-layout .app-header {
     border-width: 2.5px;
 }
 
+.preview-loading-overlay.is-timed-out .github-spinner {
+    display: none;
+}
+
+.preview-loading-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.preview-loading-actions[hidden] {
+    display: none;
+}
+
+/* Container-responsive GitHub source bar (works in docked desktop panes & mobile) */
+#preview-modal .modal-content {
+    container-type: inline-size;
+    container-name: preview-modal;
+}
+
+@container preview-modal (max-width: 920px) {
+    .github-preview-bar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+        padding: 8px var(--space-sm);
+    }
+
+    .github-bar-meta {
+        flex-wrap: wrap;
+        row-gap: 4px;
+        column-gap: 6px;
+        width: 100%;
+    }
+
+    .github-bar-repo {
+        max-width: 100%;
+    }
+
+    .github-bar-path {
+        flex: 1 1 auto;
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    .github-bar-mode {
+        margin-left: auto;
+    }
+
+    .github-bar-actions {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 6px;
+        width: 100%;
+    }
+
+    .github-bar-btn {
+        justify-content: center;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+
+@container preview-modal (max-width: 480px) {
+    .github-bar-actions {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+/* Fallback for browsers without container queries when preview-dock-compact-controls is active */
+body.preview-dock-compact-controls .github-preview-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 8px var(--space-sm);
+}
+
+body.preview-dock-compact-controls .github-bar-meta {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    column-gap: 6px;
+    width: 100%;
+}
+
+body.preview-dock-compact-controls .github-bar-repo {
+    max-width: 100%;
+}
+
+body.preview-dock-compact-controls .github-bar-path {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+}
+
+body.preview-dock-compact-controls .github-bar-mode {
+    margin-left: auto;
+}
+
+body.preview-dock-compact-controls .github-bar-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    width: 100%;
+}
+
+body.preview-dock-compact-controls .github-bar-btn {
+    justify-content: center;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 
 /* ==========================================================================
-   FULL-PAGE PREVIEW MODE (100vw x 100vh, distraction-free)
+   FULL-PAGE PREVIEW MODE (100vw x 100dvh, distraction-free)
    ========================================================================== */
 
 body.preview-fullpage {
@@ -4231,6 +4492,7 @@ body.preview-fullpage #preview-modal.is-docked {
     inset: 0;
     width: 100vw;
     height: 100vh;
+    height: 100dvh;
     padding: 0;
     margin: 0;
     background: #fff;
@@ -4246,6 +4508,7 @@ body.preview-fullpage #preview-modal .modal-content,
 body.preview-fullpage #preview-modal.is-docked .modal-content {
     width: 100vw;
     height: 100vh;
+    height: 100dvh;
     max-width: none;
     max-height: none;
     border: none;
@@ -4263,20 +4526,22 @@ body.preview-fullpage #preview-modal .console-resize-divider {
 body.preview-fullpage #preview-modal .modal-body {
     width: 100vw;
     height: 100vh;
+    height: 100dvh;
     flex: 1 1 100%;
 }
 
 body.preview-fullpage #preview-frame {
     width: 100vw;
     height: 100vh;
+    height: 100dvh;
     display: block;
     border: none;
 }
 
 .exit-fullpage-btn {
     position: fixed;
-    bottom: 14px;
-    left: 14px;
+    bottom: max(14px, env(safe-area-inset-bottom));
+    left: max(14px, env(safe-area-inset-left));
     z-index: 3100;
     display: inline-flex;
     align-items: center;
@@ -4318,13 +4583,90 @@ body.preview-fullpage #preview-frame {
 }
 
 @media (max-width: 768px) {
+    #preview-modal .modal-header {
+        padding: var(--space-xs) var(--space-sm);
+        gap: var(--space-xs);
+    }
+
+    #preview-modal .modal-header h2 {
+        font-size: var(--text-sm);
+    }
+
+    #preview-modal .modal-controls {
+        gap: 6px;
+    }
+
     .github-preview-bar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+        padding: 8px var(--space-sm);
+    }
+
+    .github-bar-meta {
         flex-wrap: wrap;
-        padding: 6px var(--space-sm);
+        row-gap: 4px;
+        column-gap: 6px;
+        width: 100%;
+    }
+
+    .github-bar-repo {
+        max-width: 100%;
+    }
+
+    .github-bar-branch {
+        max-width: 150px;
     }
 
     .github-bar-path {
-        max-width: 48vw;
+        flex: 1 1 auto;
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    .github-bar-mode {
+        margin-left: auto;
+    }
+
+    .github-bar-actions {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 6px;
+        width: 100%;
+    }
+
+    .github-bar-btn {
+        justify-content: center;
+        min-width: 0;
+        height: auto;
+        min-height: 30px;
+        padding: 5px 8px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .github-modal-content {
+        width: 100%;
+        max-height: 92vh;
+        border-radius: var(--radius-lg);
+    }
+
+    .github-modal-body {
+        padding: var(--space-md);
+        gap: var(--space-md);
+    }
+
+    .github-url-input {
+        font-size: 16px;
+    }
+
+    .github-supported-formats {
+        gap: 5px;
+    }
+
+    .github-supported-formats code {
+        max-width: 100%;
+        overflow-wrap: anywhere;
     }
 
     .github-form-actions {
@@ -4336,16 +4678,38 @@ body.preview-fullpage #preview-frame {
         width: 100%;
     }
 
-    .github-modal-content {
-        width: 100%;
-        max-height: 92vh;
-        border-radius: var(--radius-lg);
+    .github-error-header {
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    .github-error-message {
+        overflow-wrap: anywhere;
     }
 
     .github-recent-item {
         flex-direction: column;
         align-items: flex-start;
         gap: 2px;
+        min-width: 0;
+    }
+
+    .github-recent-repo {
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .github-recent-path {
+        width: 100%;
+        max-width: 100%;
+    }
+}
+
+@media (max-width: 520px) {
+    .github-bar-actions {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 

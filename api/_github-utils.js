@@ -43,12 +43,16 @@ async function fetchUpstream(urlString, options = {}) {
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-        const response = await fetch(safeUrl, {
+        const fetchInit = {
             method: options.method || 'GET',
             headers: getGitHubHeaders(options.headers || {}),
             signal: controller.signal,
             redirect: 'follow'
-        });
+        };
+        if (options.cache) {
+            fetchInit.cache = options.cache;
+        }
+        const response = await fetch(safeUrl, fetchInit);
 
         // Verify redirects did not leave allowed GitHub origins
         if (response.url) {
@@ -61,6 +65,38 @@ async function fetchUpstream(urlString, options = {}) {
     } finally {
         clearTimeout(timer);
     }
+}
+
+async function readResponseWithLimit(response, maxBytes) {
+    const body = response && response.body;
+    if (body && typeof body.getReader === 'function') {
+        const reader = body.getReader();
+        const chunks = [];
+        let totalBytes = 0;
+        try {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                const chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+                totalBytes += chunk.byteLength;
+                if (totalBytes > maxBytes) {
+                    try { await reader.cancel(); } catch (_err) {}
+                    return { exceeded: true, buffer: null, totalBytes };
+                }
+                chunks.push(chunk);
+            }
+            return { exceeded: false, buffer: Buffer.concat(chunks, totalBytes), totalBytes };
+        } catch (err) {
+            try { await reader.cancel(); } catch (_cancelErr) {}
+            throw err;
+        }
+    }
+
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.byteLength > maxBytes) {
+        return { exceeded: true, buffer: null, totalBytes: buffer.byteLength };
+    }
+    return { exceeded: false, buffer, totalBytes: buffer.byteLength };
 }
 
 function isRateLimitedResponse(response) {
@@ -144,12 +180,21 @@ function prefixRootRelativeUrl(urlValue, basePrefix) {
 
 function rewriteCssUrls(cssContent, basePrefix) {
     if (typeof cssContent !== 'string' || !cssContent) return cssContent;
-    let out = cssContent;
+
+    const comments = [];
+    let prefix = '\uE002CSS_CMT_';
+    while (cssContent.includes(prefix)) prefix += '_';
+
+    let out = cssContent.replace(/\/\*[\s\S]*?\*\//g, (match) => {
+        const token = `${prefix}${comments.length}__`;
+        comments.push(match);
+        return token;
+    });
 
     // @import "/path.css" or @import '/path.css'
-    out = out.replace(/(@import\s+)(["'])(\/(?!\/)[^"']+)\2/gi, (match, prefix, quote, path) => {
+    out = out.replace(/(@import\s+)(["'])(\/(?!\/)[^"']+)\2/gi, (match, lead, quote, path) => {
         if (path.startsWith(basePrefix)) return match;
-        return `${prefix}${quote}${basePrefix}${path.slice(1)}${quote}`;
+        return `${lead}${quote}${basePrefix}${path.slice(1)}${quote}`;
     });
 
     // url(/path), url("/path"), url('/path')
@@ -159,45 +204,202 @@ function rewriteCssUrls(cssContent, basePrefix) {
         return `url(${q}${basePrefix}${path.slice(1)}${q})`;
     });
 
-    return out;
+    if (comments.length === 0) return out;
+    const restorePattern = new RegExp(`${prefix}(\\d+)__`, 'g');
+    return out.replace(restorePattern, (m, idx) => comments[Number(idx)] ?? m);
 }
 
+/**
+ * Masks JS comments, string literals, template literals, and regex literals so
+ * import/export rewriting never mutates embedded code strings or documentation text.
+ */
 function rewriteJsImports(jsContent, basePrefix) {
     if (typeof jsContent !== 'string' || !jsContent) return jsContent;
-    let out = jsContent;
 
-    // Static import/export ... from '/...' (stay within a single statement, never cross ; or strings)
-    out = out.replace(/(^|[;\n\r][ \t]*)((?:import|export)\s+(?:type\s+)?[^;'"`]*?\bfrom\s*)(["'])(\/(?!\/)[^"'\r\n]+)\3/gm, (match, lead, stmt, quote, spec) => {
-        if (spec.startsWith(basePrefix)) return match;
-        return `${lead}${stmt}${quote}${basePrefix}${spec.slice(1)}${quote}`;
-    });
+    const src = jsContent;
+    const len = src.length;
+    const codeParts = [];
+    const saved = [];
+    let prefix = '\uE003JS_LIT_';
+    while (src.includes(prefix)) prefix += '_';
 
-    // Side-effect import '/...'
-    out = out.replace(/(^|[;\n\r][ \t]*)(import\s+)(["'])(\/(?!\/)[^"'\r\n]+)\3/gm, (match, lead, stmt, quote, spec) => {
-        if (spec.startsWith(basePrefix)) return match;
-        return `${lead}${stmt}${quote}${basePrefix}${spec.slice(1)}${quote}`;
-    });
+    const saveLiteral = (raw) => {
+        const token = `${prefix}${saved.length}__`;
+        saved.push(raw);
+        codeParts.push(token);
+    };
+
+    const isIdentChar = (ch) => /[A-Za-z0-9_$]/.test(ch);
+    const regexPrevKeywords = new Set(['return', 'case', 'throw', 'delete', 'void', 'typeof', 'yield', 'await', 'in', 'of', 'new', 'else', 'do']);
+    let lastSigChar = '';
+    let lastWord = '';
+    let i = 0;
+
+    while (i < len) {
+        const ch = src[i];
+        const next = src[i + 1];
+
+        // Single-line comment
+        if (ch === '/' && next === '/') {
+            const start = i;
+            i += 2;
+            while (i < len && src[i] !== '\n' && src[i] !== '\r') i += 1;
+            saveLiteral(src.slice(start, i));
+            continue;
+        }
+
+        // Block comment
+        if (ch === '/' && next === '*') {
+            const start = i;
+            i += 2;
+            while (i < len && !(src[i] === '*' && src[i + 1] === '/')) i += 1;
+            if (i < len) i += 2;
+            saveLiteral(src.slice(start, i));
+            continue;
+        }
+
+        // Quoted string
+        if (ch === '"' || ch === "'") {
+            const quote = ch;
+            const start = i;
+            i += 1;
+            while (i < len) {
+                if (src[i] === '\\') {
+                    i += 2;
+                    continue;
+                }
+                if (src[i] === quote) {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            saveLiteral(src.slice(start, i));
+            lastSigChar = quote;
+            lastWord = '';
+            continue;
+        }
+
+        // Template literal (preserve as opaque literal)
+        if (ch === '`') {
+            const start = i;
+            i += 1;
+            while (i < len) {
+                if (src[i] === '\\') {
+                    i += 2;
+                    continue;
+                }
+                if (src[i] === '`') {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            saveLiteral(src.slice(start, i));
+            lastSigChar = '`';
+            lastWord = '';
+            continue;
+        }
+
+        // Regex literal heuristic
+        if (
+            ch === '/'
+            && (!lastSigChar
+                || '(=,[!?:;{}&|^~+-*%<>'.includes(lastSigChar)
+                || regexPrevKeywords.has(lastWord))
+        ) {
+            const start = i;
+            i += 1;
+            let inCharClass = false;
+            while (i < len && src[i] !== '\n' && src[i] !== '\r') {
+                if (src[i] === '\\') {
+                    i += 2;
+                    continue;
+                }
+                if (src[i] === '[') inCharClass = true;
+                else if (src[i] === ']') inCharClass = false;
+                else if (src[i] === '/' && !inCharClass) {
+                    i += 1;
+                    while (i < len && /[a-z]/i.test(src[i])) i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            saveLiteral(src.slice(start, i));
+            lastSigChar = '/';
+            lastWord = '';
+            continue;
+        }
+
+        codeParts.push(ch);
+        if (!/\s/.test(ch)) {
+            lastSigChar = ch;
+            if (isIdentChar(ch)) {
+                lastWord += ch;
+            } else {
+                lastWord = '';
+            }
+        }
+        i += 1;
+    }
+
+    const tokenRef = new RegExp(`^${prefix}(\\d+)__$`);
+    const rewriteTokenSpecifier = (tok) => {
+        const tm = tok.match(tokenRef);
+        if (!tm) return tok;
+        const lit = saved[Number(tm[1])];
+        if (!lit || (lit[0] !== '"' && lit[0] !== "'")) return tok;
+        const quote = lit[0];
+        const inner = lit.slice(1, -1);
+        if (!inner.startsWith('/') || inner.startsWith('//') || inner.startsWith(basePrefix)) {
+            return tok;
+        }
+        saved[Number(tm[1])] = `${quote}${basePrefix}${inner.slice(1)}${quote}`;
+        return tok;
+    };
+
+    const masked = codeParts.join('');
+    const litTokRe = `${prefix}\\d+__`;
+
+    // Static import/export ... from '/...' (handles minified `import{a}from'/a.js'` and `export*from'/b.js'`)
+    masked.replace(
+        new RegExp(`(^|[;\\n\\r{}][ \\t]*)((?:import|export)(?:\\s+(?:type\\s+)?|[ \\t]*[*{])[^;=]*?\\bfrom[ \\t]*)(${litTokRe})`, 'gm'),
+        (_m, _lead, _stmt, tok) => {
+            rewriteTokenSpecifier(tok);
+            return _m;
+        }
+    );
+
+    // Side-effect import '/...' (also handles minified `import'/a.js'`)
+    masked.replace(
+        new RegExp(`(^|[;\\n\\r{}][ \\t]*)(import[ \\t]*)(${litTokRe})`, 'gm'),
+        (_m, _lead, _stmt, tok) => {
+            rewriteTokenSpecifier(tok);
+            return _m;
+        }
+    );
 
     // Dynamic import('/...')
-    out = out.replace(/(\bimport\s*\(\s*)(["'])(\/(?!\/)[^"'\r\n]+)\2(\s*\))/g, (match, open, quote, spec, close) => {
-        if (spec.startsWith(basePrefix)) return match;
-        return `${open}${quote}${basePrefix}${spec.slice(1)}${quote}${close}`;
-    });
+    masked.replace(
+        new RegExp(`\\bimport\\s*\\(\\s*(${litTokRe})\\s*(?:,|\\))`, 'g'),
+        (_m, tok) => {
+            rewriteTokenSpecifier(tok);
+            return _m;
+        }
+    );
 
-    return out;
+    if (saved.length === 0) return masked;
+    const restorePattern = new RegExp(`${prefix}(\\d+)__`, 'g');
+    return masked.replace(restorePattern, (m, idx) => saved[Number(idx)] ?? m);
 }
 
 function rewriteSrcset(srcsetValue, basePrefix) {
     if (typeof srcsetValue !== 'string' || !srcsetValue.trim()) return srcsetValue;
-    return srcsetValue.split(',').map((entry) => {
-        const trimmed = entry.trim();
-        if (!trimmed) return entry;
-        const match = trimmed.match(/^(\S+)([\s\S]*)$/);
-        if (!match) return entry;
-        const urlPart = match[1];
-        const descriptor = match[2];
-        const rewritten = prefixRootRelativeUrl(urlPart, basePrefix);
-        return rewritten + descriptor;
+    const entries = GitHubUrlUtils.splitSrcset(srcsetValue);
+    if (entries.length === 0) return srcsetValue;
+    return entries.map(({ url, descriptor }) => {
+        const rewritten = prefixRootRelativeUrl(url, basePrefix);
+        return descriptor ? `${rewritten} ${descriptor}` : rewritten;
     }).join(', ');
 }
 
@@ -210,7 +412,10 @@ function buildInjectedRuntimeShim({ owner, repo, ref, filePath, basePrefix, sour
         basePrefix,
         sourceUrl
     };
-    const serializedConfig = JSON.stringify(config).replace(/</g, '\\u003c');
+    const serializedConfig = JSON.stringify(config)
+        .replace(/</g, '\\u003c')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029');
 
     return `<script data-html-previewer-shim="true">
 (function() {
@@ -224,7 +429,7 @@ function buildInjectedRuntimeShim({ owner, repo, ref, filePath, basePrefix, sour
     function resolveRepoUrl(value) {
         if (typeof value !== "string") return value;
         var trimmed = value.trim();
-        if (!trimmed) return value;
+        if (!trimmed || /^(?:#|mailto:|tel:|data:|blob:|javascript:)/i.test(trimmed)) return value;
         if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
             if (trimmed.startsWith(BASE)) return value;
             return BASE + trimmed.slice(1);
@@ -242,13 +447,40 @@ function buildInjectedRuntimeShim({ owner, repo, ref, filePath, basePrefix, sour
 
     function resolveSrcset(value) {
         if (typeof value !== "string" || !value.trim()) return value;
-        return value.split(",").map(function(part) {
-            var trimmed = part.trim();
-            if (!trimmed) return part;
-            var spaceIdx = trimmed.search(/\\s/);
-            if (spaceIdx === -1) return resolveRepoUrl(trimmed);
-            return resolveRepoUrl(trimmed.slice(0, spaceIdx)) + trimmed.slice(spaceIdx);
-        }).join(", ");
+        var out = [];
+        var i = 0;
+        var len = value.length;
+        while (i < len) {
+            while (i < len && /[\\s,]/.test(value[i])) i += 1;
+            if (i >= len) break;
+            var url = "";
+            while (i < len && !/\\s/.test(value[i])) {
+                url += value[i];
+                i += 1;
+            }
+            var desc = "";
+            if (url.endsWith(",") && !/^data:/i.test(url)) {
+                url = url.replace(/,+$/, "");
+            } else {
+                while (i < len && /\\s/.test(value[i])) i += 1;
+                var dStart = i;
+                var depth = 0;
+                while (i < len) {
+                    var c = value[i];
+                    if (c === "(") depth += 1;
+                    else if (c === ")" && depth > 0) depth -= 1;
+                    else if (c === "," && depth === 0) break;
+                    i += 1;
+                }
+                desc = value.slice(dStart, i).trim();
+                if (i < len && value[i] === ",") i += 1;
+            }
+            if (url) {
+                var resolved = resolveRepoUrl(url);
+                out.push(desc ? resolved + " " + desc : resolved);
+            }
+        }
+        return out.length ? out.join(", ") : value;
     }
 
     function resolveCssUrls(value) {
@@ -257,6 +489,59 @@ function buildInjectedRuntimeShim({ owner, repo, ref, filePath, basePrefix, sour
             if (path.startsWith(BASE)) return match;
             var q = quote || '"';
             return "url(" + q + BASE + path.slice(1) + q + ")";
+        });
+    }
+
+    // Opaque-sandbox compatibility: fallback Storage only when native access throws SecurityError
+    function createMemoryStorage() {
+        var store = Object.create(null);
+        return {
+            getItem: function(k) { return Object.prototype.hasOwnProperty.call(store, String(k)) ? store[String(k)] : null; },
+            setItem: function(k, v) { store[String(k)] = String(v); },
+            removeItem: function(k) { delete store[String(k)]; },
+            clear: function() { store = Object.create(null); },
+            key: function(idx) { var keys = Object.keys(store); return idx >= 0 && idx < keys.length ? keys[idx] : null; },
+            get length() { return Object.keys(store).length; }
+        };
+    }
+
+    ["localStorage", "sessionStorage"].forEach(function(prop) {
+        try {
+            var s = window[prop];
+            var probe = "__gh_preview_probe__";
+            s.setItem(probe, "1");
+            s.removeItem(probe);
+        } catch (err) {
+            try {
+                var fallback = createMemoryStorage();
+                Object.defineProperty(window, prop, {
+                    configurable: true,
+                    enumerable: true,
+                    get: function() { return fallback; }
+                });
+            } catch (_defErr) {}
+        }
+    });
+
+    // Opaque-sandbox compatibility: guard history.pushState / replaceState against SecurityError
+    var historyWarned = false;
+    if (typeof window.history === "object" && window.history) {
+        ["pushState", "replaceState"].forEach(function(method) {
+            var orig = window.history[method];
+            if (typeof orig !== "function") return;
+            window.history[method] = function() {
+                try {
+                    return orig.apply(window.history, arguments);
+                } catch (err) {
+                    if (!historyWarned) {
+                        historyWarned = true;
+                        try {
+                            console.info("[Preview] history." + method + " is disabled inside the isolated preview sandbox.");
+                        } catch (_cErr) {}
+                    }
+                    return undefined;
+                }
+            };
         });
     }
 
@@ -408,6 +693,15 @@ function buildInjectedRuntimeShim({ owner, repo, ref, filePath, basePrefix, sour
         postConsole("error", ["Unhandled promise rejection:", msg]);
     });
 
+    // Forward Escape key so users can exit full-page mode even when focus is inside the iframe
+    window.addEventListener("keydown", function(e) {
+        if (e && e.key === "Escape" && window.parent && window.parent !== window) {
+            try {
+                window.parent.postMessage({ type: "github-preview-escape" }, "*");
+            } catch (_err) {}
+        }
+    });
+
     // Notify parent modal of current page metadata (updates on intra-repo navigation)
     function postMeta() {
         try {
@@ -431,114 +725,75 @@ function buildInjectedRuntimeShim({ owner, repo, ref, filePath, basePrefix, sour
         postMeta();
     }
     window.addEventListener("load", postMeta, { once: true });
+    window.addEventListener("pageshow", postMeta);
 })();
 </script>`;
-}
-
-function withPreservedBlocks(html, regex, transform) {
-    const blocks = [];
-    let prefix = '\uE001GH_PRESERVE_';
-    while (html.includes(prefix)) prefix += '_';
-
-    const masked = html.replace(regex, (match) => {
-        const token = `${prefix}${blocks.length}__`;
-        blocks.push(match);
-        return token;
-    });
-
-    if (blocks.length === 0) return transform(html);
-    const transformed = transform(masked);
-    const restorePattern = new RegExp(`${prefix}(\\d+)__`, 'g');
-    return transformed.replace(restorePattern, (m, idx) => blocks[Number(idx)] ?? m);
-}
-
-function injectIntoHtmlHead(html, snippet) {
-    const headOpenMatch = html.match(/<head\b[^>]*>/i);
-    if (headOpenMatch) {
-        const headStart = headOpenMatch.index + headOpenMatch[0].length;
-        const afterHead = html.slice(headStart);
-        // Keep leading charset / viewport / base meta tags before our shim
-        const leadingMetaMatch = afterHead.match(/^(\s*(?:(?:<!--[\s\S]*?-->|<meta\b[^>]*>|<base\b[^>]*>)\s*)+)/i);
-        const insertOffset = leadingMetaMatch ? headStart + leadingMetaMatch[0].length : headStart;
-        return html.slice(0, insertOffset) + '\n' + snippet + '\n' + html.slice(insertOffset);
-    }
-
-    const htmlOpenMatch = html.match(/<html\b[^>]*>/i);
-    if (htmlOpenMatch) {
-        const idx = htmlOpenMatch.index + htmlOpenMatch[0].length;
-        return html.slice(0, idx) + `\n<head>\n${snippet}\n</head>\n` + html.slice(idx);
-    }
-
-    const doctypeMatch = html.match(/^\s*<!doctype[^>]*>/i);
-    if (doctypeMatch) {
-        const idx = doctypeMatch.index + doctypeMatch[0].length;
-        return html.slice(0, idx) + `\n${snippet}\n` + html.slice(idx);
-    }
-
-    return `${snippet}\n${html}`;
 }
 
 function rewriteHtmlDocument(htmlContent, meta) {
     const { basePrefix } = meta;
     let html = String(htmlContent || '');
 
-    // Preserve comments, scripts, and textareas while rewriting HTML attributes & style blocks
-    html = withPreservedBlocks(html, /<!--[\s\S]*?-->/g, (noComments) => {
-        return withPreservedBlocks(noComments, /<script\b[^>]*>[\s\S]*?<\/script>/gi, (noScripts) => {
-            return withPreservedBlocks(noScripts, /<textarea\b[^>]*>[\s\S]*?<\/textarea>/gi, (safeHtml) => {
-                // Rewrite <style> tag contents
-                let updated = safeHtml.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (_m, open, css, close) => {
-                    return open + rewriteCssUrls(css, basePrefix) + close;
-                });
+    // Single-pass preservation of comments, scripts, and textareas while rewriting HTML & styles
+    html = GitHubUrlUtils.withPreservedHtmlBlocks(html, (safeHtml) => {
+        // Strip meta Content-Security-Policy inside the isolated opaque-origin sandbox
+        // so the injected runtime shim, console bridge, and proxied assets can function.
+        let updated = safeHtml.replace(
+            /<meta\b[^>]*\bhttp-equiv\s*=\s*(?:"content-security-policy"|'content-security-policy'|content-security-policy)(?=[\s/>])[^>]*>/gi,
+            ''
+        );
 
-                // Rewrite root-relative <meta http-equiv="refresh" content="0;url=/...">
-                updated = updated.replace(/(<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*content\s*=\s*)(["'])([^"']+)\2/gi, (m, pre, q, contentVal) => {
-                    const nextVal = contentVal.replace(/(url\s*=\s*)(\/(?!\/)[^\s;]+)/i, (_u, uPre, uPath) => {
-                        return uPre + prefixRootRelativeUrl(uPath, basePrefix);
-                    });
-                    return `${pre}${q}${nextVal}${q}`;
-                });
-
-                // Rewrite root-relative URL attributes (including <base href="/">)
-                updated = updated.replace(
-                    /(\s(?:href|src|poster|action|data|formaction|background|xlink:href)\s*=\s*)(["'])(\/(?!\/)[^"']*)\2/gi,
-                    (m, attrPrefix, quote, attrVal) => {
-                        if (attrVal.startsWith(basePrefix)) return m;
-                        return `${attrPrefix}${quote}${basePrefix}${attrVal.slice(1)}${quote}`;
-                    }
-                );
-
-                // Rewrite unquoted root-relative URL attributes
-                updated = updated.replace(
-                    /(\s(?:href|src|poster|action|data|formaction|background)\s*=\s*)(\/(?!\/)[^\s>"']+)/gi,
-                    (m, attrPrefix, attrVal) => {
-                        if (attrVal.startsWith(basePrefix)) return m;
-                        return `${attrPrefix}"${basePrefix}${attrVal.slice(1)}"`;
-                    }
-                );
-
-                // Rewrite srcset attributes
-                updated = updated.replace(
-                    /(\ssrcset\s*=\s*)(["'])([^"']+)\2/gi,
-                    (_m, attrPrefix, quote, val) => `${attrPrefix}${quote}${rewriteSrcset(val, basePrefix)}${quote}`
-                );
-
-                // Rewrite inline style="...url(/...)..." (supporting opposite nested quotes)
-                updated = updated.replace(
-                    /(\sstyle\s*=\s*)(["'])((?:(?!\2)[\s\S])*?)\2/gi,
-                    (m, attrPrefix, quote, val) => {
-                        if (!val.includes('url(')) return m;
-                        return `${attrPrefix}${quote}${rewriteCssUrls(val, basePrefix)}${quote}`;
-                    }
-                );
-
-                return updated;
-            });
+        // Rewrite <style> tag contents
+        updated = updated.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>)/gi, (_m, open, css, close) => {
+            return open + rewriteCssUrls(css, basePrefix) + close;
         });
+
+        // Rewrite root-relative <meta http-equiv="refresh" content="0;url=/...">
+        updated = updated.replace(/(<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*content\s*=\s*)(["'])([^"']+)\2/gi, (m, pre, q, contentVal) => {
+            const nextVal = contentVal.replace(/(url\s*=\s*)(\/(?!\/)[^\s;]+)/i, (_u, uPre, uPath) => {
+                return uPre + prefixRootRelativeUrl(uPath, basePrefix);
+            });
+            return `${pre}${q}${nextVal}${q}`;
+        });
+
+        // Rewrite root-relative URL attributes (including <base href="/">)
+        updated = updated.replace(
+            /(\s(?:href|src|poster|action|data|formaction|background|xlink:href)\s*=\s*)(["'])(\/(?!\/)[^"']*)\2/gi,
+            (m, attrPrefix, quote, attrVal) => {
+                if (attrVal.startsWith(basePrefix)) return m;
+                return `${attrPrefix}${quote}${basePrefix}${attrVal.slice(1)}${quote}`;
+            }
+        );
+
+        // Rewrite unquoted root-relative URL attributes
+        updated = updated.replace(
+            /(\s(?:href|src|poster|action|data|formaction|background)\s*=\s*)(\/(?!\/)[^\s>"']+)/gi,
+            (m, attrPrefix, attrVal) => {
+                if (attrVal.startsWith(basePrefix)) return m;
+                return `${attrPrefix}"${basePrefix}${attrVal.slice(1)}"`;
+            }
+        );
+
+        // Rewrite srcset attributes
+        updated = updated.replace(
+            /(\ssrcset\s*=\s*)(["'])([^"']+)\2/gi,
+            (_m, attrPrefix, quote, val) => `${attrPrefix}${quote}${rewriteSrcset(val, basePrefix)}${quote}`
+        );
+
+        // Rewrite inline style="...url(/...)..." (supporting opposite nested quotes)
+        updated = updated.replace(
+            /(\sstyle\s*=\s*)(["'])((?:(?!\2)[\s\S])*?)\2/gi,
+            (m, attrPrefix, quote, val) => {
+                if (!val.includes('url(')) return m;
+                return `${attrPrefix}${quote}${rewriteCssUrls(val, basePrefix)}${quote}`;
+            }
+        );
+
+        return updated;
     });
 
     const shim = buildInjectedRuntimeShim(meta);
-    return injectIntoHtmlHead(html, shim);
+    return GitHubUrlUtils.injectIntoHtmlHead(html, shim);
 }
 
 function setProxyCorsHeaders(res) {
@@ -571,6 +826,9 @@ function buildProxyHtmlErrorPage(status, title, message) {
   .badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;background:rgba(239,68,68,.14);color:#f87171;border:1px solid rgba(239,68,68,.28);margin-bottom:12px}
   h1{margin:0 0 8px;font-size:18px;font-weight:700}
   p{margin:0;color:#a5a8c0;font-size:14px;line-height:1.55}
+  .actions{margin-top:16px;display:flex;gap:8px}
+  button{padding:7px 14px;border-radius:8px;border:1px solid #34364d;background:#222334;color:#eceef8;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer}
+  button:hover{background:#2d2f46}
 </style>
 </head>
 <body>
@@ -578,7 +836,18 @@ function buildProxyHtmlErrorPage(status, title, message) {
     <span class="badge">HTTP ${escapeHtml(String(status))}</span>
     <h1>${escapeHtml(title)}</h1>
     <p>${escapeHtml(message)}</p>
+    <div class="actions" id="err-actions" hidden>
+      <button type="button" id="go-back-btn">Go Back</button>
+    </div>
   </div>
+  <script>
+    if (window.history && window.history.length > 1) {
+      var wrap = document.getElementById('err-actions');
+      var btn = document.getElementById('go-back-btn');
+      if (wrap) wrap.hidden = false;
+      if (btn) btn.addEventListener('click', function(){ window.history.back(); });
+    }
+  </script>
 </body>
 </html>`;
 }
@@ -595,6 +864,8 @@ async function resolveDefaultBranch(owner, repo) {
             if (data && typeof data.default_branch === 'string' && GitHubUrlUtils.isValidRef(data.default_branch)) {
                 return { branch: data.default_branch };
             }
+        } else {
+            try { await res.body?.cancel(); } catch (_cancelErr) {}
         }
         if (isRateLimitedResponse(res)) {
             return { rateLimited: true, fallbackBranches: ['main', 'master', 'gh-pages'] };
@@ -630,64 +901,137 @@ function setCachedRefMatches(cacheKey, refs) {
     refMatchCache.set(cacheKey, { refs, expiresAt: Date.now() + REF_CACHE_TTL_MS });
 }
 
+async function fetchMatchingRefs(owner, repo, refNamespace, strippedFirst) {
+    const cacheKey = `${owner.toLowerCase()}/${repo.toLowerCase()}:${refNamespace}:${strippedFirst}`;
+    const cached = getCachedRefMatches(cacheKey);
+    if (cached) return cached;
+
+    const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/matching-refs/${refNamespace}/${encodeURIComponent(strippedFirst)}`;
+    try {
+        const res = await fetchUpstream(apiUrl, {
+            headers: { Accept: 'application/vnd.github+json' },
+            timeoutMs: 4000
+        });
+        if (res.ok) {
+            const json = await res.json();
+            if (Array.isArray(json)) {
+                const prefix = `refs/${refNamespace}/`;
+                const matchedRefs = json
+                    .map((item) => (typeof item?.ref === 'string' && item.ref.startsWith(prefix) ? item.ref.slice(prefix.length) : ''))
+                    .filter(Boolean);
+                setCachedRefMatches(cacheKey, matchedRefs);
+                return matchedRefs;
+            }
+        } else {
+            try { await res.body?.cancel(); } catch (_err) {}
+        }
+    } catch (_err) {
+        // Gracefully fall back when GitHub API is unavailable or rate-limited
+    }
+    return null;
+}
+
+function pickLongestMatchingCandidate(candidates, matchedRefs) {
+    if (!matchedRefs || matchedRefs.length === 0) return null;
+    const refSet = new Set(matchedRefs);
+    // Prefer longest matching ref (e.g. "feature/new-ui" over "feature")
+    for (let i = candidates.length - 1; i >= 0; i--) {
+        const normalized = GitHubUrlUtils.normalizeDisplayRef(candidates[i].ref);
+        if (refSet.has(normalized)) {
+            return candidates[i];
+        }
+    }
+    return null;
+}
+
 async function resolveExactCandidate(owner, repo, candidates) {
     if (candidates.length <= 1) return candidates[0];
     if (GitHubUrlUtils.isCommitSha(candidates[0].ref)) return candidates[0];
 
     const firstRef = candidates[0].ref;
-    const isTagPrefix = firstRef.startsWith('refs/tags/');
+    const isExplicitTag = firstRef.startsWith('refs/tags/');
+    const isExplicitHead = firstRef.startsWith('refs/heads/');
     const strippedFirst = GitHubUrlUtils.normalizeDisplayRef(firstRef);
-    const refNamespace = isTagPrefix ? 'tags' : 'heads';
-    const cacheKey = `${owner.toLowerCase()}/${repo.toLowerCase()}:${refNamespace}:${strippedFirst}`;
+    const primaryNs = isExplicitTag ? 'tags' : 'heads';
 
-    let matchedRefs = getCachedRefMatches(cacheKey);
-    if (!matchedRefs) {
-        const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/matching-refs/${refNamespace}/${encodeURIComponent(strippedFirst)}`;
-        try {
-            const res = await fetchUpstream(apiUrl, {
-                headers: { Accept: 'application/vnd.github+json' },
-                timeoutMs: 4000
-            });
-            if (res.ok) {
-                const json = await res.json();
-                if (Array.isArray(json)) {
-                    const prefix = `refs/${refNamespace}/`;
-                    matchedRefs = json
-                        .map((item) => (typeof item?.ref === 'string' && item.ref.startsWith(prefix) ? item.ref.slice(prefix.length) : ''))
-                        .filter(Boolean);
-                    setCachedRefMatches(cacheKey, matchedRefs);
-                }
-            } else {
-                try { await res.body?.cancel(); } catch (_err) {}
-            }
-        } catch (_err) {
-            // Gracefully fall back to shortest candidate when GitHub API is unavailable or rate-limited
-        }
-    }
+    const primaryMatches = await fetchMatchingRefs(owner, repo, primaryNs, strippedFirst);
+    const primaryHit = pickLongestMatchingCandidate(candidates, primaryMatches);
+    if (primaryHit) return primaryHit;
 
-    if (matchedRefs && matchedRefs.length > 0) {
-        const refSet = new Set(matchedRefs);
-        // Prefer longest matching ref (e.g. "feature/new-ui" over "feature")
-        for (let i = candidates.length - 1; i >= 0; i--) {
-            const normalized = GitHubUrlUtils.normalizeDisplayRef(candidates[i].ref);
-            if (refSet.has(normalized)) {
-                return candidates[i];
-            }
-        }
+    // For plain github.com/blob/<ref>/<path> URLs, slashed tags (e.g. release/v2) live under refs/tags/
+    if (!isExplicitTag && !isExplicitHead) {
+        const tagMatches = await fetchMatchingRefs(owner, repo, 'tags', strippedFirst);
+        const tagHit = pickLongestMatchingCandidate(candidates, tagMatches);
+        if (tagHit) return tagHit;
     }
 
     return candidates[0];
 }
 
-async function probeGitHubFile(owner, repo, candidates) {
+async function discoverHtmlSuggestions(owner, repo, ref, dirPath = '') {
+    const cleanDir = dirPath ? GitHubUrlUtils.normalizeRepoFilePath(dirPath) : '';
+    const encodedDir = cleanDir ? `/${GitHubUrlUtils.encodePathSegments(cleanDir)}` : '';
+    const refQuery = ref ? `?ref=${encodeURIComponent(GitHubUrlUtils.normalizeDisplayRef(ref))}` : '';
+    const dirsToCheck = cleanDir ? [encodedDir] : ['', '/docs', '/public'];
+    const found = [];
+    const seen = new Set();
+
+    for (const dir of dirsToCheck) {
+        if (found.length >= 5) break;
+        const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents${dir}${refQuery}`;
+        try {
+            const res = await fetchUpstream(apiUrl, {
+                headers: { Accept: 'application/vnd.github+json' },
+                timeoutMs: 3500
+            });
+            if (!res.ok) {
+                try { await res.body?.cancel(); } catch (_err) {}
+                if (dir === '' && (isRateLimitedResponse(res) || res.status === 404 || res.status === 403)) {
+                    break;
+                }
+                continue;
+            }
+            const items = await res.json();
+            if (!Array.isArray(items)) continue;
+            for (const item of items) {
+                if (found.length >= 5) break;
+                if (item?.type !== 'file' || typeof item.path !== 'string') continue;
+                if (!GitHubUrlUtils.isHtmlPath(item.path) || seen.has(item.path)) continue;
+                seen.add(item.path);
+                found.push({
+                    filePath: item.path,
+                    url: GitHubUrlUtils.buildBlobUrl(owner, repo, GitHubUrlUtils.normalizeDisplayRef(ref || 'main'), item.path)
+                });
+            }
+        } catch (_err) {
+            break;
+        }
+    }
+
+    return found;
+}
+
+async function probeGitHubFile(owner, repo, candidates, options = {}) {
     if (!candidates || candidates.length === 0) {
         return { error: buildNotFoundError(owner, repo) };
+    }
+
+    const expandCandidates = [];
+    for (const c of candidates) {
+        expandCandidates.push(c);
+        // For repo-root/tree URLs probing index.html, also check index.htm before giving up
+        if (options.tryIndexHtm && /(?:^|\/)index\.html$/i.test(c.filePath)) {
+            expandCandidates.push({
+                ...c,
+                filePath: c.filePath.replace(/index\.html$/i, 'index.htm')
+            });
+        }
     }
 
     // All candidate splits for a blob/raw path map to the exact same raw.githubusercontent.com URL
     // (tree/repo-root candidates may have different trailing index.html paths, so deduplicate by rawUrl).
     const seenUrls = new Set();
-    for (const candidateGroup of candidates) {
+    for (const candidateGroup of expandCandidates) {
         const rawUrl = GitHubUrlUtils.buildRawUrl(owner, repo, candidateGroup.ref, candidateGroup.filePath);
         if (seenUrls.has(rawUrl)) continue;
         seenUrls.add(rawUrl);
@@ -707,8 +1051,8 @@ async function probeGitHubFile(owner, repo, candidates) {
                 };
             }
 
-            const buffer = Buffer.from(await response.arrayBuffer());
-            if (buffer.byteLength > MAX_HTML_BYTES) {
+            const readResult = await readResponseWithLimit(response, MAX_HTML_BYTES);
+            if (readResult.exceeded) {
                 return {
                     error: {
                         status: 413,
@@ -717,8 +1061,9 @@ async function probeGitHubFile(owner, repo, candidates) {
                     }
                 };
             }
+            const buffer = readResult.buffer;
 
-            const matchingGroup = candidates.filter(
+            const matchingGroup = expandCandidates.filter(
                 (c) => GitHubUrlUtils.buildRawUrl(owner, repo, c.ref, c.filePath) === rawUrl
             );
             const resolved = await resolveExactCandidate(owner, repo, matchingGroup);
@@ -778,7 +1123,25 @@ async function probeGitHubFile(owner, repo, candidates) {
         }
     }
 
-    return { error: buildNotFoundError(owner, repo) };
+    const baseErr = buildNotFoundError(owner, repo);
+    if (options.suggestHtmlFiles && candidates.length > 0) {
+        const first = candidates[0];
+        const dirPath = first.filePath.includes('/')
+            ? first.filePath.slice(0, first.filePath.lastIndexOf('/'))
+            : '';
+        const suggestions = await discoverHtmlSuggestions(owner, repo, first.ref, dirPath);
+        if (suggestions.length > 0) {
+            return {
+                error: {
+                    ...baseErr,
+                    error: `No index.html found in ${owner}/${repo}${dirPath ? `/${dirPath}` : ''}. Pick one of the discovered HTML files below.`,
+                    suggestions
+                }
+            };
+        }
+    }
+
+    return { error: baseErr };
 }
 
 function resolveMimeType(filePath, upstreamContentType, sampleBytes) {
@@ -806,6 +1169,7 @@ module.exports = {
     MAX_HTML_BYTES,
     MAX_PROXY_BYTES,
     fetchUpstream,
+    readResponseWithLimit,
     isRateLimitedResponse,
     buildRateLimitError,
     buildNotFoundError,
@@ -818,6 +1182,7 @@ module.exports = {
     getCacheControlForRef,
     buildProxyHtmlErrorPage,
     resolveDefaultBranch,
+    discoverHtmlSuggestions,
     probeGitHubFile,
     resolveMimeType
 };

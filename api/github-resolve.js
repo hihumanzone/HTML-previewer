@@ -28,14 +28,24 @@ module.exports = async function handler(req, res) {
     if (req.query && typeof req.query.url === 'string') {
         rawUrl = req.query.url;
     } else if (req.url) {
-        const parsedReqUrl = new URL(req.url, 'http://localhost');
-        rawUrl = parsedReqUrl.searchParams.get('url') || '';
+        try {
+            const parsedReqUrl = new URL(req.url, 'http://localhost');
+            rawUrl = parsedReqUrl.searchParams.get('url') || '';
+        } catch (_err) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ error: 'Malformed request URL.', code: 'INVALID_URL' }));
+            return;
+        }
     }
 
     const parsed = GitHubUrlUtils.parseGitHubUrl(rawUrl);
     if (parsed.error) {
         res.statusCode = 400;
-        res.end(JSON.stringify({ error: parsed.error, code: parsed.code }));
+        res.end(JSON.stringify({
+            error: parsed.error,
+            code: parsed.code,
+            ...(parsed.suggestedUrl ? { suggestedUrl: parsed.suggestedUrl } : {})
+        }));
         return;
     }
 
@@ -70,13 +80,17 @@ module.exports = async function handler(req, res) {
             }
         }
 
-        const result = await probeGitHubFile(parsed.owner, parsed.repo, candidates);
+        const result = await probeGitHubFile(parsed.owner, parsed.repo, candidates, {
+            tryIndexHtm: parsed.isRepoRoot || parsed.isTree,
+            suggestHtmlFiles: parsed.isRepoRoot || parsed.isTree
+        });
         if (result.error) {
             res.statusCode = result.error.status;
             res.end(JSON.stringify({
                 error: result.error.error,
                 code: result.error.code,
-                ...(result.error.resetAt ? { resetAt: result.error.resetAt } : {})
+                ...(result.error.resetAt ? { resetAt: result.error.resetAt } : {}),
+                ...(result.error.suggestions ? { suggestions: result.error.suggestions } : {})
             }));
             return;
         }

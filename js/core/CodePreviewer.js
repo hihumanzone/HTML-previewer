@@ -300,12 +300,14 @@ class CodePreviewer {
             previewModalTitle: document.getElementById('modal-title'),
             previewLoadingOverlay: document.getElementById('preview-loading-overlay'),
             previewLoadingText: document.getElementById('preview-loading-text'),
+            previewLoadingActions: document.getElementById('preview-loading-actions'),
             githubPreviewBtn: document.getElementById('github-preview-btn'),
             githubModal: document.getElementById('github-preview-modal'),
             githubModalCloseBtn: document.getElementById('github-modal-close-btn'),
             githubUrlForm: document.getElementById('github-url-form'),
             githubUrlInput: document.getElementById('github-url-input'),
             githubUrlClearBtn: document.getElementById('github-url-clear-btn'),
+            githubParsePreview: document.getElementById('github-parse-preview'),
             githubLoadBtn: document.getElementById('github-load-btn'),
             githubLoadFullPageBtn: document.getElementById('github-load-fullpage-btn'),
             githubStatusBox: document.getElementById('github-status-box'),
@@ -314,6 +316,8 @@ class CodePreviewer {
             githubErrorTitle: document.getElementById('github-error-title'),
             githubErrorCode: document.getElementById('github-error-code'),
             githubErrorMessage: document.getElementById('github-error-message'),
+            githubErrorSuggestions: document.getElementById('github-error-suggestions'),
+            githubErrorActions: document.getElementById('github-error-actions'),
             githubRecentSection: document.getElementById('github-recent-section'),
             githubRecentList: document.getElementById('github-recent-list'),
             githubRecentClearBtn: document.getElementById('github-recent-clear-btn'),
@@ -5574,14 +5578,14 @@ This content is loaded from a markdown file.
                 this.state.previewRefreshTimer = null;
             }
 
-            this.githubPreviewManager?.clearProxyLoadTimer();
-            this.githubPreviewManager?.showFrameLoading(false);
-            this.githubPreviewManager?.hideGitHubBar();
-            this.state.previewSource = 'workspace';
-            this.updatePreviewModalTitle('Preview');
-
-            // Replace the iframe entirely on close with the default workspace sandbox.
-            this.replacePreviewIframe({ sandbox: 'allow-scripts allow-same-origin' });
+            if (this.githubPreviewManager?.resetToWorkspaceMode) {
+                this.githubPreviewManager.resetToWorkspaceMode({ replaceIframe: true });
+            } else {
+                this.state.previewSource = 'workspace';
+                this.updatePreviewModalTitle('Preview');
+                // Replace the iframe entirely on close with the default workspace sandbox.
+                this.replacePreviewIframe({ sandbox: 'allow-scripts allow-same-origin' });
+            }
 
             this.consoleBridge.clear();
             this.cleanupPreviewAssetUrlsIfUnused();
